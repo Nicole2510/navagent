@@ -2,6 +2,7 @@
 // Deliberately separate from long-term storage (Postgres): nothing here is kept after the trip is planned.
 import { randomUUID } from 'node:crypto';
 import type { LatLng, Place } from '../maps/types.js';
+import type { BuiltPlan } from './planBuilder.js';
 
 export interface PlanSession {
   id: string;
@@ -23,6 +24,8 @@ export interface PlanSession {
   messages: unknown[];
   // Tool call waiting for the user's answer (clarification)
   pendingToolCallId: string | null;
+  // Plans the server computed, by id. Confirm saves one of these, never a plan sent by the browser
+  plans: Map<string, BuiltPlan>;
 }
 
 const TTL_MS = 30 * 60 * 1000;
@@ -46,6 +49,7 @@ export function createSession(userId: string, origin: LatLng, originLabel: strin
     userTexts: [],
     messages: [],
     pendingToolCallId: null,
+    plans: new Map(),
   };
   sessions.set(s.id, s);
   return s;

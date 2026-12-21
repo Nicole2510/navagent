@@ -34,6 +34,23 @@ export class ModelError extends Error {
   }
 }
 
+// Demo-only model that never answers, so the timeout fallback can be shown on cue
+export class SimulatedTimeoutModel implements ChatModel {
+  readonly name = 'simulated-timeout';
+
+  /**
+   * Creates the simulated model.
+   * @param delayMs - How long to "hang" before failing; tests use 0, demos use the real 10 s timeout.
+   */
+  constructor(private delayMs = MODEL_TIMEOUT_MS) {}
+
+  // Waits, then fails exactly like a real timeout would
+  async complete(): Promise<ModelTurn> {
+    await new Promise((r) => setTimeout(r, this.delayMs));
+    throw new ModelError(`The AI did not respond within ${MODEL_TIMEOUT_MS / 1000} seconds (simulated)`, 'model_timeout');
+  }
+}
+
 export class OpenAIChatModel implements ChatModel {
   readonly name: string;
   private client: OpenAI;
