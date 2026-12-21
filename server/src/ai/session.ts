@@ -26,6 +26,8 @@ export interface PlanSession {
   pendingToolCallId: string | null;
   // Plans the server computed, by id. Confirm saves one of these, never a plan sent by the browser
   plans: Map<string, BuiltPlan>;
+  // Demo simulation this session started with, so replies use the same provider behaviour
+  simulation: string;
 }
 
 const TTL_MS = 30 * 60 * 1000;
@@ -50,6 +52,7 @@ export function createSession(userId: string, origin: LatLng, originLabel: strin
     messages: [],
     pendingToolCallId: null,
     plans: new Map(),
+    simulation: 'none',
   };
   sessions.set(s.id, s);
   return s;

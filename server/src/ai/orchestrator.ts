@@ -253,7 +253,7 @@ async function runLoop(session: PlanSession, deps: PlannerDeps, preservedText: s
 }
 
 // Builds the UI card for one place
-function card(p: Place, origin: LatLng): PlaceCard {
+export function card(p: Place, origin: LatLng): PlaceCard {
   return {
     placeId: p.id, name: p.name, address: p.address, location: p.location,
     distanceKm: Math.round(haversineMeters(origin, p.location) / 100) / 10,

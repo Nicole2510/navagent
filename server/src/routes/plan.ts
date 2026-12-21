@@ -1,0 +1,127 @@
+// Planning endpoints: start a plan, reply to it, and the manual (no-AI) fallback.
+import { Router } from 'express';
+import { z } from 'zod';
+import { buildPlan } from '../ai/planBuilder.js';
+import { card, continuePlanning, startPlanning, type PlanResponse } from '../ai/orchestrator.js';
+import { createSession, getSession, rememberPlaces, type PlanSession } from '../ai/session.js';
+import { withRetry } from '../ai/tools.js';
+import { ProviderError, SIMULATIONS } from '../maps/index.js';
+import type { AppDeps } from '../app.js';
+import { HttpError, parse, userId } from './common.js';
+
+const LatLngSchema = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) });
+
+const PlanRequest = z.strictObject({
+  text: z.string().trim().min(3).max(500),
+  origin: LatLngSchema,
+  originLabel: z.string().trim().min(1).max(100),
+  timeZone: z.string().min(1).max(60).refine(isValidTimeZone, 'unknown time zone'),
+  simulation: z.enum(SIMULATIONS).optional(), // only honoured when DEMO_MODE=true
+});
+
+const ReplyRequest = z
+  .strictObject({ choicePlaceId: z.string().min(1).max(200).optional(), text: z.string().trim().min(1).max(500).optional() })
+  .refine((r) => Boolean(r.choicePlaceId) !== Boolean(r.text), 'send exactly one of choicePlaceId or text');
+
+const PlaceQuery = z.object({ q: z.string().trim().min(2).max(120) });
+
+const ManualRequest = z.strictObject({
+  destinationPlaceId: z.string().min(1).max(200),
+  arriveBy: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(), // "HH:MM"
+});
+
+// True if the browser sent a real IANA time zone such as "America/St_Johns"
+function isValidTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Builds the planning routes.
+ * @param deps - Factories for the model and maps provider, and the clock (replaced in tests).
+ * @returns An Express router mounted at /api/plan.
+ */
+export function planRoutes(deps: AppDeps): Router {
+  const router = Router();
+
+  // Finds the caller's session or answers 404 (also for other users' sessions, so their existence isn't revealed)
+  const ownSession = (sessionId: unknown, user: string): PlanSession => {
+    const s = getSession(String(sessionId), user);
+    if (!s) throw new HttpError(404, 'not_found', 'This planning session does not exist or has expired.');
+    return s;
+  };
+
+  // Model, provider and clock for a session, honouring its demo simulation
+  const plannerDeps = (s: PlanSession) => ({
+    model: deps.modelFactory(s.simulation),
+    provider: deps.providerFactory(s.simulation),
+    now: deps.now,
+  });
+
+  // Start planning from free text
+  router.post('/', deps.planLimiter, async (req, res) => {
+    const body = parse(PlanRequest, req.body);
+    const session = createSession(userId(res), body.origin, body.originLabel, body.timeZone);
+    session.simulation = deps.demoMode() ? (body.simulation ?? 'none') : 'none';
+    const result: PlanResponse = await startPlanning(session, body.text, plannerDeps(session));
+    res.json(result);
+  });
+
+  // Answer a clarification (choicePlaceId) or change the plan (text)
+  router.post('/:sessionId/reply', deps.planLimiter, async (req, res) => {
+    const body = parse(ReplyRequest, req.body);
+    const session = ownSession(req.params.sessionId, userId(res));
+    if (body.choicePlaceId && !session.knownPlaces.has(body.choicePlaceId)) {
+      throw new HttpError(400, 'invalid_request', 'That place was not one of the options.');
+    }
+    res.json(await continuePlanning(session, body, plannerDeps(session)));
+  });
+
+  // Manual fallback, step 1: search for a destination yourself
+  router.get('/:sessionId/places', async (req, res) => {
+    const { q } = parse(PlaceQuery, req.query);
+    const session = ownSession(req.params.sessionId, userId(res));
+    const provider = deps.providerFactory(session.simulation === 'maps_down' ? 'maps_down' : 'none');
+    try {
+      const { value } = await withRetry(() => provider.geocode(q, session.origin));
+      rememberPlaces(session, value);
+      res.json({ places: value.map((p) => card(p, session.origin)), source: provider.label });
+    } catch (e) {
+      if (e instanceof ProviderError) throw new HttpError(503, 'maps_unavailable', "The maps service isn't responding. Please try again shortly.");
+      throw e;
+    }
+  });
+
+  // Manual fallback, step 2: route to the place you picked. No AI, same trust checks
+  router.post('/:sessionId/manual', async (req, res) => {
+    const body = parse(ManualRequest, req.body);
+    const session = ownSession(req.params.sessionId, userId(res));
+    if (!session.knownPlaces.has(body.destinationPlaceId)) throw new HttpError(400, 'invalid_request', 'Search for the place first.');
+    session.userChoices.add(body.destinationPlaceId); // the user picked it, so it isn't a guess
+    const provider = deps.providerFactory(session.simulation === 'maps_down' ? 'maps_down' : 'none');
+    try {
+      const r = await buildPlan(
+        {
+          destination_place_id: body.destinationPlaceId,
+          stops: [],
+          keep_order: false,
+          deadline: body.arriveBy ? { kind: 'clock', clock_time: body.arriveBy, minutes: null } : { kind: 'none', clock_time: null, minutes: null },
+          max_detour_minutes: null,
+          objective: 'fastest',
+        },
+        session, provider, deps.now(),
+      );
+      if (r.kind !== 'plan') throw new HttpError(400, 'invalid_request', 'Could not plan to that place.');
+      res.json({ state: 'proposal', sessionId: session.id, plan: r.plan, trace: [], promptVersion: 'manual', model: 'none', usage: { inputTokens: 0, outputTokens: 0 } });
+    } catch (e) {
+      if (e instanceof ProviderError) throw new HttpError(503, 'maps_unavailable', "The maps service isn't responding. Please try again shortly.");
+      throw e;
+    }
+  });
+
+  return router;
+}

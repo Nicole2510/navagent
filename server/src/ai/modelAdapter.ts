@@ -34,6 +34,16 @@ export class ModelError extends Error {
   }
 }
 
+// Used when no API key is configured: fails immediately so the app falls back to manual entry
+export class UnavailableModel implements ChatModel {
+  readonly name = 'unavailable';
+
+  // Always fails with model_unavailable
+  async complete(): Promise<ModelTurn> {
+    throw new ModelError('No AI model is configured (OPENAI_API_KEY is not set)', 'model_unavailable');
+  }
+}
+
 // Demo-only model that never answers, so the timeout fallback can be shown on cue
 export class SimulatedTimeoutModel implements ChatModel {
   readonly name = 'simulated-timeout';
