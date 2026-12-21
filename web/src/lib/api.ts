@@ -1,0 +1,65 @@
+// The only file that talks to the server. Every request carries the anonymous user id.
+import type { AppConfig, LatLng, PlaceCard, PlanResponse, RouteResult } from './types';
+
+const USER_KEY = 'navagent.userId';
+
+// The anonymous user id: created once in this browser, then reused (stand-in for login)
+export function userId(): string {
+  let id = localStorage.getItem(USER_KEY);
+  if (!id) {
+    id = crypto.randomUUID();
+    localStorage.setItem(USER_KEY, id);
+  }
+  return id;
+}
+
+// An error from the API, with the server's stable code and a message safe to show the user
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+/**
+ * Sends one request to the API.
+ * @param method - HTTP method.
+ * @param path - Path after /api, e.g. "/plan".
+ * @param body - JSON body, if any.
+ * @returns The parsed JSON response. Throws ApiError for error responses or when the server can't be reached.
+ */
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-User-Id': userId() },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, 'network_error', "Can't reach the server. Check that it's running.");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, data.error ?? 'error', data.message ?? 'Something went wrong.');
+  return data as T;
+}
+
+export interface PlanRequest {
+  text: string;
+  origin: LatLng;
+  originLabel: string;
+  timeZone: string;
+  simulation?: string;
+}
+
+export const api = {
+  config: () => call<AppConfig>('GET', '/config'),
+  plan: (body: PlanRequest) => call<PlanResponse>('POST', '/plan', body),
+  reply: (sessionId: string, body: { choicePlaceId?: string; text?: string }) =>
+    call<PlanResponse>('POST', `/plan/${sessionId}/reply`, body),
+  searchInSession: (sessionId: string, q: string) =>
+    call<{ places: PlaceCard[] }>('GET', `/plan/${sessionId}/places?q=${encodeURIComponent(q)}`),
+  manualPlan: (sessionId: string, destinationPlaceId: string, arriveBy: string | null) =>
+    call<PlanResponse>('POST', `/plan/${sessionId}/manual`, { destinationPlaceId, arriveBy }),
+  searchStart: (q: string) => call<{ places: PlaceCard[] }>('GET', `/places/search?q=${encodeURIComponent(q)}`),
+  reroute: (points: LatLng[]) => call<{ route: RouteResult }>('POST', '/route', { points }),
+};
