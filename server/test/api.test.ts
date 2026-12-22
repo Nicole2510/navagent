@@ -136,6 +136,15 @@ describe('REST API', () => {
     expect(ok.body.route.polyline.length).toBeGreaterThan(1);
   });
 
+  it('reroute accepts a heading in degrees and rejects an invalid one', async () => {
+    const a = app(kenmountModel());
+    const points = [planBody.origin, { lat: 47.5605, lng: -52.754 }];
+    expect((await request(a).post('/api/route').set('X-User-Id', USER).send({ points, heading: 245 })).status).toBe(200);
+    const bad = await request(a).post('/api/route').set('X-User-Id', USER).send({ points, heading: 500 });
+    expect(bad.status).toBe(400);
+    expect(bad.body.details.map((d: any) => d.field)).toContain('heading');
+  });
+
   it('rate-limits planning per user (429)', async () => {
     const a = app(new UnavailableModel(), 2);
     for (let i = 0; i < 2; i++) await request(a).post('/api/plan').set('X-User-Id', USER).send(planBody);

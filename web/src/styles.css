@@ -169,6 +169,63 @@ html, body, #root { margin: 0; height: 100%; }
 .tag { display: inline-block; margin-left: 6px; font-size: 11px; background: var(--bg-soft); border-radius: 8px; padding: 1px 6px; color: var(--muted); }
 .tag-soft { background: var(--accent-soft); color: var(--accent); }
 
+.results-bar { margin-top: 12px; }
+.results-bar .link { margin-left: 0; }
+.card-block { margin-top: 12px; }
+.question { font-weight: 600; margin: 0 0 4px; }
+.option:disabled { opacity: 0.6; cursor: default; }
+
+/* Clarify: lettered cards matching the A/B/C pins on the map */
+.option-lettered { flex-direction: row; align-items: center; gap: 12px; }
+.option-letter {
+  width: 28px; height: 28px; flex-shrink: 0; border-radius: 50%; background: var(--red); color: #fff;
+  display: grid; place-items: center; font-weight: 700; font-size: 13px;
+}
+.option-text { display: flex; flex-direction: column; gap: 2px; }
+
+/* Conflict: no plan meets every request */
+.conflict { margin-top: 12px; border: 1px solid #f5c2bd; border-radius: 18px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.conflict-head { font-weight: 700; color: var(--red); }
+.conflict-reasons { margin: 0; padding-left: 18px; font-size: 13px; }
+.conflict-reasons li { margin-bottom: 4px; }
+
+/* Fallback: manual entry without the AI */
+.fallback { margin-top: 12px; background: var(--amber-bg); border-radius: 18px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.fallback-head { font-weight: 700; }
+.fallback p { margin: 0; }
+.fallback .row input { background: #fff; }
+/* Arrive-by picker: quick chips plus a pill time field */
+.arrive-by { display: flex; flex-direction: column; gap: 6px; }
+.chips-row { margin-top: 0; }
+.time-pill {
+  align-self: flex-start; border: none; background: #fff; border-radius: 999px; padding: 8px 14px;
+  font: inherit; font-size: 15px; color: var(--text); box-shadow: 0 1px 3px rgba(20, 28, 70, 0.12);
+}
+.time-pill:focus { outline: 2px solid var(--accent); }
+.time-pill::-webkit-calendar-picker-indicator { cursor: pointer; opacity: 0.6; }
+.arrive-chosen { font-size: 14px; color: var(--accent-dark); }
+
+.retry-note { margin: 12px 0 0; background: var(--accent-soft); color: var(--accent-dark); border-radius: 12px; padding: 8px 12px; font-size: 13px; }
+
+/* Hover cards on map pins */
+.hover-popup .maplibregl-popup-content { border-radius: 14px; padding: 10px 14px; box-shadow: var(--card-shadow); }
+.hover-card { font-family: Inter, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 240px; }
+.hover-title { font-weight: 700; font-size: 14px; color: var(--text); margin-bottom: 2px; }
+.hover-line { font-size: 12px; color: var(--muted); }
+
+/* Agent trace */
+.trace { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 12px; }
+.trace summary { cursor: pointer; font-weight: 600; }
+.trace-meta { margin: 6px 0; }
+.trace-list { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.trace-list li { display: flex; gap: 8px; }
+.trace-body { word-break: break-word; }
+.trace-fail strong { color: var(--red); }
+.trace-note { margin-top: 16px; }
+
+.demo-select { display: block; margin-top: 10px; }
+.demo-select select { font: inherit; border-radius: 8px; border: 1px solid var(--border); padding: 2px 6px; }
+
 .why summary { cursor: pointer; font-weight: 600; }
 .why ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
 .why li { margin-bottom: 4px; }
@@ -210,8 +267,12 @@ html, body, #root { margin: 0; height: 100%; }
 .recenter:hover { background: var(--accent-soft); }
 
 /* Map markers */
-.mk-origin { width: 18px; height: 18px; border-radius: 50%; background: var(--accent); border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(43, 58, 159, 0.2); }
-.mk-car { width: 20px; height: 20px; border-radius: 50%; background: var(--accent); border: 3px solid #fff; box-shadow: 0 0 6px rgba(0, 0, 0, 0.4); }
+/* Start: hollow ring, like the start of the stop list. Car: indigo arrow that turns with the road */
+.mk-origin { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
+.mk-car {
+  width: 32px; height: 32px; border-radius: 50%; background: var(--accent); border: 3px solid #fff;
+  display: grid; place-items: center; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
 .mk-stop {
   width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 2px solid var(--accent);
   color: var(--accent); font: 700 13px/22px Inter, Roboto, sans-serif; text-align: center; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
@@ -226,3 +287,43 @@ html, body, #root { margin: 0; height: 100%; }
   width: 28px; height: 28px; background: var(--red); color: #fff; border: 2px solid #fff; border-radius: 50%;
   font: 700 13px/24px Inter, Roboto, sans-serif; text-align: center; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
+
+/* ---- Header tab: switch between planning and saved trips ---- */
+.header-tab {
+  margin-left: auto; background: var(--bg-soft); color: var(--accent); border: none; border-radius: 999px;
+  padding: 7px 13px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.header-tab:hover { background: var(--accent-soft); }
+
+/* ---- Confirm & save ---- */
+.save-trip { display: flex; flex-direction: column; gap: 6px; }
+.save-trip .btn-primary { width: 100%; }
+
+/* ---- Simulated drive ---- */
+.drive { border: 1px solid var(--border); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.drive-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.drive-head .btn-secondary { flex-shrink: 0; font-weight: 600; }
+.drive-log { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.drive-log li { padding-left: 14px; position: relative; }
+.drive-log li::before { content: ''; position: absolute; left: 0; top: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.drive-log .tone-ok::before { background: var(--green); }
+.drive-log .tone-warn::before { background: #e37400; }
+.drive-log .tone-warn { color: #a35200; }
+
+/* ---- Trip history ---- */
+.history-head { display: flex; align-items: baseline; justify-content: space-between; }
+.history-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.history-item { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 14px; padding: 10px 12px; }
+.history-main { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.icon-btn { background: none; border: none; color: var(--muted); font-size: 14px; cursor: pointer; padding: 4px 6px; border-radius: 8px; }
+.icon-btn:hover { background: #fce8e6; color: var(--red); }
+.link.danger { color: var(--red); }
+
+/* ---- Pick the start on the map ---- */
+.pick-on-map { display: block; margin: 8px 0 0; font-size: 14px; }
+.pick-banner { color: var(--text); font-size: 13px; font-weight: 600; background: #fff; }
+
+/* Car waiting at a stop */
+.drive-paused { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--accent-soft); border-radius: 12px; padding: 8px 10px; font-size: 14px; }
+.drive-paused .btn-primary { padding: 8px 14px; font-size: 13px; flex-shrink: 0; }
+.tl-done { background: var(--green); color: #fff; border: 2px solid var(--green); }

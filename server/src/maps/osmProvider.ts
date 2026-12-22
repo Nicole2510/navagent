@@ -123,9 +123,12 @@ export class OsmProvider implements MapsProvider {
     return raw.durations.map((row: (number | null)[]) => row.map((s) => (typeof s === 'number' ? Math.round(s) : 1e9)));
   }
 
-  async route(points: LatLng[]): Promise<RouteResult> {
+  async route(points: LatLng[], startHeading?: number): Promise<RouteResult> {
     if (points.length < 2) throw new ProviderError('Route needs at least 2 points', false, 'bad_request');
-    const raw: any = await fetchJson(`${OSRM}/route/v1/driving/${this.coords(points)}?overview=full&geometries=geojson&steps=false`);
+    // OSRM "bearings": start on a road heading this way (±45°), so a reroute continues forward instead of U-turning.
+    // One entry per point; only the first is set, the others stay empty
+    const bearings = startHeading !== undefined ? `&bearings=${Math.round(startHeading) % 360},45${';'.repeat(points.length - 1)}` : '';
+    const raw: any = await fetchJson(`${OSRM}/route/v1/driving/${this.coords(points)}?overview=full&geometries=geojson&steps=false${bearings}`);
     if (raw?.code !== 'Ok' || !raw.routes?.[0]) throw new ProviderError('No route found between these points', false, 'no_route');
     const r = raw.routes[0];
     return validateRoute({

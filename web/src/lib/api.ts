@@ -1,5 +1,5 @@
 // The only file that talks to the server. Every request carries the anonymous user id.
-import type { AppConfig, LatLng, PlaceCard, PlanResponse, RouteResult } from './types';
+import type { AppConfig, LatLng, PlaceCard, PlanResponse, RouteResult, SavedTrip } from './types';
 
 const USER_KEY = 'navagent.userId';
 
@@ -25,14 +25,15 @@ export class ApiError extends Error {
  * @param method - HTTP method.
  * @param path - Path after /api, e.g. "/plan".
  * @param body - JSON body, if any.
+ * @param extraHeaders - Additional headers, e.g. Idempotency-Key.
  * @returns The parsed JSON response. Throws ApiError for error responses or when the server can't be reached.
  */
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {
       method,
-      headers: { 'Content-Type': 'application/json', 'X-User-Id': userId() },
+      headers: { 'Content-Type': 'application/json', 'X-User-Id': userId(), ...extraHeaders },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -61,5 +62,12 @@ export const api = {
   manualPlan: (sessionId: string, destinationPlaceId: string, arriveBy: string | null) =>
     call<PlanResponse>('POST', `/plan/${sessionId}/manual`, { destinationPlaceId, arriveBy }),
   searchStart: (q: string) => call<{ places: PlaceCard[] }>('GET', `/places/search?q=${encodeURIComponent(q)}`),
-  reroute: (points: LatLng[]) => call<{ route: RouteResult }>('POST', '/route', { points }),
+  // heading: direction of travel in degrees (0–360), so the new route starts forward instead of with a U-turn
+  reroute: (points: LatLng[], heading?: number) => call<{ route: RouteResult }>('POST', '/route', { points, heading }),
+  // The key is the plan id: one plan can only ever become one saved trip, however often Confirm is retried
+  saveTrip: (sessionId: string, planId: string) =>
+    call<{ trip: SavedTrip; duplicate: boolean }>('POST', '/trips', { sessionId, planId }, { 'Idempotency-Key': planId }),
+  listTrips: () => call<{ trips: SavedTrip[] }>('GET', '/trips'),
+  deleteTrip: (tripId: string) => call<void>('DELETE', `/trips/${tripId}`),
+  clearTrips: () => call<{ deleted: number }>('DELETE', '/trips'),
 };

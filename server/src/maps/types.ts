@@ -53,7 +53,8 @@ export interface MapsProvider {
   searchNearby(q: NearbyQuery): Promise<Place[]>;
   /** Driving durations in seconds, matrix[i][j] = i -> j. */
   matrix(points: LatLng[]): Promise<number[][]>;
-  route(points: LatLng[]): Promise<RouteResult>;
+  /** Driving route through the points. startHeading (degrees from north) makes it begin in the direction of travel. */
+  route(points: LatLng[], startHeading?: number): Promise<RouteResult>;
 }
 
 export class ProviderError extends Error {

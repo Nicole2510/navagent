@@ -17,6 +17,7 @@ const SearchQuery = z.object({
 
 const RouteRequest = z.strictObject({
   points: z.array(LatLngSchema).min(2).max(7), // current position, remaining stops, destination
+  heading: z.number().min(0).max(360).optional(), // direction of travel in degrees, so the new route continues forward
 });
 
 // Turns provider failures into a clear 503 for the browser
@@ -50,9 +51,9 @@ export function placeRoutes(deps: AppDeps): Router {
 
   // New route from the current position through the remaining stops (after going off route)
   router.post('/route', async (req, res) => {
-    const { points } = parse(RouteRequest, req.body);
+    const { points, heading } = parse(RouteRequest, req.body);
     const provider = deps.providerFactory('none');
-    const { value } = await withRetry(() => provider.route(points)).catch(mapsUnavailable);
+    const { value } = await withRetry(() => provider.route(points, heading)).catch(mapsUnavailable);
     res.json({ route: value, source: provider.label });
   });
 

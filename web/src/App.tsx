@@ -1,5 +1,13 @@
 // Layout: a full-screen map with a floating planning card on the left.
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import AgentTrace from './components/AgentTrace';
+import ClarifyOptions from './components/ClarifyOptions';
+import ConflictCard from './components/ConflictCard';
+import DrivePanel from './components/DrivePanel';
+import SaveTripButton from './components/SaveTripButton';
+import TripHistory from './components/TripHistory';
+import { useSimulatedDrive } from './hooks/useSimulatedDrive';
+import ManualEntry from './components/ManualEntry';
 import MapIcon from './components/MapIcon';
 import MapView from './components/MapView';
 import RouteSummary from './components/RouteSummary';
@@ -8,7 +16,19 @@ import StopList from './components/StopList';
 import { useGeolocation } from './hooks/useGeolocation';
 import { api, ApiError } from './lib/api';
 import { browserTimeZone } from './lib/format';
-import type { AppConfig, LatLng, PlanResponse } from './lib/types';
+import type { AppConfig, LatLng, PlaceCard, PlanResponse } from './lib/types';
+
+// One shared empty list: a new [] each render would look "changed" to MapView and re-zoom the map
+const NO_OPTIONS: PlaceCard[] = [];
+
+// Readable names for the server's demo scenario IDs, with what each one shows
+const SCENARIOS: Record<string, { label: string; hint: string }> = {
+  none: { label: 'Normal (live map data)', hint: 'Real OpenStreetMap places and roads.' },
+  tool_fail_once: { label: 'Map search fails once (auto-retry)', hint: 'Sample places; the first place search fails and is retried automatically.' },
+  maps_down: { label: 'Map service down', hint: 'Every map call fails, so you get the manual fallback.' },
+  model_timeout: { label: 'AI assistant times out', hint: 'The AI never answers within 10 s, so you get the manual fallback.' },
+  mock_data: { label: 'Sample places (prompt-injection test)', hint: "Built-in sample places; one café's description contains injected instructions, which the AI must ignore." },
+};
 
 // Example requests that exercise the demo scenarios (short chip label, full request text)
 const EXAMPLES = [
@@ -27,6 +47,9 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [response, setResponse] = useState<PlanResponse | null>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const [simulation, setSimulation] = useState('none');
+  const [view, setView] = useState<'plan' | 'trips'>('plan');
+  const [picking, setPicking] = useState(false); // next map click sets the starting point
 
   useEffect(() => {
     api.config().then(setConfig).catch(() => setConfig(null));
@@ -36,14 +59,12 @@ export default function App() {
   const start = manualStart ?? (geo.position ? { location: geo.position.location, label: 'Current location' } : null);
   const needsStart = !start || changingStart;
 
-  // Sends the typed request to the planner
-  async function plan(e?: FormEvent) {
-    e?.preventDefault();
-    if (!start || text.trim().length < 3) return;
+  // Runs one planner call (new request or follow-up) with shared loading and error handling
+  async function send(request: () => Promise<PlanResponse>) {
     setLoading(true);
     setError(null);
     try {
-      setResponse(await api.plan({ text: text.trim(), origin: start.location, originLabel: start.label, timeZone: browserTimeZone() }));
+      setResponse(await request());
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Something went wrong.');
     } finally {
@@ -51,7 +72,57 @@ export default function App() {
     }
   }
 
+  // Sends the typed request to the planner
+  function plan(e?: FormEvent) {
+    e?.preventDefault();
+    planText(text);
+  }
+
+  // Plans the given request text from the current start (also used by "Try again" with the kept text)
+  function planText(requestText: string) {
+    if (!start || requestText.trim().length < 3) return;
+    send(() => api.plan({
+      text: requestText.trim(),
+      origin: start.location,
+      originLabel: start.label,
+      timeZone: browserTimeZone(),
+      ...(config?.demoMode && simulation !== 'none' ? { simulation } : {}),
+    }));
+  }
+
+  // Answers the agent's question with the ID of a place it offered
+  function choose(placeId: string) {
+    if (response) send(() => api.reply(response.sessionId, { choicePlaceId: placeId }));
+  }
+
+  // Accepts one of the solver's alternatives as a follow-up message to the agent
+  function pickAlternative(label: string) {
+    if (response) send(() => api.reply(response.sessionId, { text: `I'll take this option: ${label}` }));
+  }
+
+  // Clears the current result so a new trip can be planned
+  function startOver() {
+    setResponse(null);
+    setError(null);
+  }
+
+  // A clicked map point becomes the start. It goes to routing only, never to the AI
+  const pickStart = useCallback((p: LatLng) => {
+    setManualStart({ location: p, label: 'Dropped pin' });
+    setChangingStart(false);
+    setPicking(false);
+  }, []);
+  const cancelPick = useCallback(() => setPicking(false), []);
+
   const proposal = response?.state === 'proposal' ? response.plan : null;
+  const infeasible = proposal?.status === 'infeasible';
+  const drive = useSimulatedDrive(proposal && !infeasible ? proposal : null);
+
+  // During a drive, the map shows the rerouted line instead of the original one
+  const mapPlan = useMemo(
+    () => (proposal?.route && drive.route ? { ...proposal, route: { ...proposal.route, polyline: drive.route } } : proposal),
+    [proposal, drive.route],
+  );
 
   return (
     <div className="app">
@@ -59,9 +130,18 @@ export default function App() {
         <header className="brand">
           <span className="logo"><MapIcon size={20} /></span>
           <span>NavAgent</span>
+          <button className="header-tab" onClick={() => setView(view === 'plan' ? 'trips' : 'plan')}>
+            {view === 'plan' ? 'Your trips' : '← Plan a trip'}
+          </button>
         </header>
 
-        <div className="panel-body">
+        {view === 'trips' && (
+          <div className="panel-body">
+            <TripHistory storage={config?.storage} />
+          </div>
+        )}
+
+        <div className="panel-body" hidden={view !== 'plan'}>
           <h1>Plan your trip</h1>
 
           {/* Starting point: GPS, or a place the user picks when location is off */}
@@ -81,7 +161,7 @@ export default function App() {
             </p>
           )}
           {needsStart && geo.status !== 'locating' && (
-            <StartPointPicker onPick={(s) => { setManualStart(s); setChangingStart(false); }} />
+            <StartPointPicker onPick={(s) => { setManualStart(s); setChangingStart(false); }} onPickOnMap={() => setPicking(true)} />
           )}
 
           <form onSubmit={plan} className="search">
@@ -104,6 +184,19 @@ export default function App() {
             </button>
           </form>
 
+          {/* Demo only: force an outage or retry scenario (the server ignores this unless DEMO_MODE=true) */}
+          {config?.demoMode && (
+            <div className="demo-select">
+              <label className="small muted">
+                Demo scenario{' '}
+                <select value={simulation} onChange={(e) => setSimulation(e.target.value)}>
+                  {config.simulations.map((s) => <option key={s} value={s}>{SCENARIOS[s]?.label ?? s}</option>)}
+                </select>
+              </label>
+              {SCENARIOS[simulation] && <div className="small muted">{SCENARIOS[simulation].hint}</div>}
+            </div>
+          )}
+
           {!response && !loading && (
             <div className="chips">
               {EXAMPLES.map((ex) => (
@@ -117,10 +210,40 @@ export default function App() {
           {loading && <p className="muted">Planning your trip… this can take a few seconds.</p>}
           {error && <p className="error">{error}</p>}
 
-          {proposal && start && (
+          {response && !loading && (
+            <div className="results-bar">
+              <button className="link" onClick={startOver}>← Start over</button>
+            </div>
+          )}
+
+          {/* Recovery is otherwise invisible: surface it when any step needed a retry */}
+          {response?.trace.some((t) => (t.attempts ?? 1) > 1) && (
+            <p className="retry-note">↻ A map search failed and was retried automatically.</p>
+          )}
+
+          {response?.state === 'clarify' && (
+            <ClarifyOptions question={response.question} options={response.options} busy={loading} onChoose={choose} />
+          )}
+
+          {proposal && infeasible && <ConflictCard plan={proposal} busy={loading} onPick={pickAlternative} />}
+
+          {proposal && !infeasible && start && (
             <section className="results">
               <RouteSummary plan={proposal} />
-              <StopList plan={proposal} originLabel={start.label} />
+              {response && proposal.itinerary && (
+                <SaveTripButton key={proposal.id} sessionId={response.sessionId} planId={proposal.id} onSaved={() => {}} />
+              )}
+              {proposal.itinerary && <StopList plan={proposal} originLabel={start.label} visited={drive.visited} />}
+              {proposal.route && (
+                <DrivePanel
+                  running={drive.running}
+                  pausedAt={drive.pausedAt}
+                  log={drive.log}
+                  onStart={drive.start}
+                  onStop={drive.stop}
+                  onResume={drive.resume}
+                />
+              )}
               {proposal.explanation.length > 0 && (
                 <details className="why" open>
                   <summary>Why this route</summary>
@@ -130,24 +253,49 @@ export default function App() {
             </section>
           )}
 
-          {response?.state === 'clarify' && (
-            <p className="notice">{response.question} (choosing an option arrives in the next chunk)</p>
+          {/* Maps down: nothing can be planned without map data, so offer a retry instead of a search that would fail */}
+          {response?.state === 'fallback' && response.reason === 'maps_unavailable' && (
+            <section className="fallback">
+              <div className="fallback-head">{response.message}</div>
+              <p className="small">
+                Your request was kept: <em>“{response.preservedText}”</em>
+              </p>
+              <p className="small muted">Routes need map data, so nothing was made up. Try again in a moment.</p>
+              <button className="btn-primary" disabled={loading} onClick={() => planText(response.preservedText)}>
+                {loading ? 'Trying…' : 'Try again'}
+              </button>
+            </section>
           )}
-          {response?.state === 'fallback' && (
-            <p className="notice">{response.message} Your request was kept: “{response.preservedText}”</p>
+
+          {/* AI failed but maps work: plan directly without the assistant */}
+          {response?.state === 'fallback' && response.reason !== 'maps_unavailable' && (
+            <ManualEntry
+              sessionId={response.sessionId}
+              message={response.message}
+              preservedText={response.preservedText}
+              onPlanned={setResponse}
+            />
           )}
+
+          {response && <AgentTrace response={response} />}
         </div>
 
         <footer className="panel-footer muted small">
-          {config ? `AI: ${config.model} · Maps: ${config.mapsProvider}` : 'Connecting…'}
+          {config
+            ? `AI: ${config.model === 'unavailable' ? 'off (no API key)' : config.model} · Maps: ${config.mapsProvider} · Storage: ${config.storage}${config.demoMode ? ' · demo mode' : ''}`
+            : 'Connecting…'}
         </footer>
       </aside>
 
       <MapView
         origin={start?.location ?? null}
-        plan={proposal}
-        options={response?.state === 'clarify' ? response.options : []}
+        plan={mapPlan}
+        options={response?.state === 'clarify' ? response.options : NO_OPTIONS}
+        car={drive.car}
         dataSource={proposal?.dataSource ?? config?.mapsProvider}
+        picking={picking}
+        onPick={pickStart}
+        onCancelPick={cancelPick}
       />
     </div>
   );

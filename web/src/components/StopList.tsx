@@ -5,9 +5,10 @@ import type { BuiltPlan } from '../lib/types';
 interface Props {
   plan: BuiltPlan;
   originLabel: string;
+  visited?: string[]; // place ids of stops already made during the simulated drive
 }
 
-export default function StopList({ plan, originLabel }: Props) {
+export default function StopList({ plan, originLabel, visited = [] }: Props) {
   const it = plan.itinerary;
   if (!it) return null;
   const legs = it.legSeconds;
@@ -23,7 +24,9 @@ export default function StopList({ plan, originLabel }: Props) {
       </li>
       {it.stops.map((s, i) => (
         <li className="tl-item" key={s.key}>
-          <span className="tl-dot tl-stop">{i + 1}</span>
+          {visited.includes(s.place.id)
+            ? <span className="tl-dot tl-done" aria-label="Stopped here">✓</span>
+            : <span className="tl-dot tl-stop">{i + 1}</span>}
           <div>
             <strong>{s.place.name}</strong>
             <span className="tag">{s.label}</span>

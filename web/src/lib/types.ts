@@ -102,5 +102,24 @@ export interface AppConfig {
   mapsProvider: string;
   model: string;
   demoMode: boolean;
+  storage: string;
   simulations: string[];
+}
+
+// A trip the user confirmed and saved (from Postgres). The start's coordinates are never stored
+export interface SavedTrip {
+  id: string;
+  planId: string;
+  requestText: string;
+  originLabel: string;
+  status: 'ok' | 'ok_dropped_preferences';
+  destination: { placeId: string; name: string; address: string; location: LatLng };
+  arriveAt: string;
+  deadline: string | null;
+  driveSeconds: number;
+  dwellSeconds: number;
+  distanceMeters: number | null;
+  dataSource: string;
+  createdAt: string;
+  stops: { seq: number; placeId: string; name: string; category: string; priority: 'must' | 'prefer'; location: LatLng; arriveAt: string; dwellMinutes: number }[];
 }
