@@ -6,6 +6,7 @@ import { card, continuePlanning, startPlanning, type PlanResponse } from '../ai/
 import { createSession, getSession, rememberPlaces, type PlanSession } from '../ai/session.js';
 import { withRetry } from '../ai/tools.js';
 import { ProviderError, SIMULATIONS } from '../maps/index.js';
+import { clockTimeToday } from '../planning/time.js';
 import type { AppDeps } from '../app.js';
 import { HttpError, parse, userId } from './common.js';
 
@@ -62,12 +63,19 @@ export function planRoutes(deps: AppDeps): Router {
     now: deps.now,
   });
 
+  // Stores the planning steps for evaluation. Never blocks or fails the user's request
+  const record = (r: PlanResponse) => {
+    if (r.trace.length === 0) return;
+    deps.tripStore.recordEvents(r.sessionId, r.promptVersion, r.trace).catch((e) => console.error('eval_events write failed:', (e as Error).message));
+  };
+
   // Start planning from free text
   router.post('/', deps.planLimiter, async (req, res) => {
     const body = parse(PlanRequest, req.body);
     const session = createSession(userId(res), body.origin, body.originLabel, body.timeZone);
     session.simulation = deps.demoMode() ? (body.simulation ?? 'none') : 'none';
     const result: PlanResponse = await startPlanning(session, body.text, plannerDeps(session));
+    record(result);
     res.json(result);
   });
 
@@ -78,7 +86,9 @@ export function planRoutes(deps: AppDeps): Router {
     if (body.choicePlaceId && !session.knownPlaces.has(body.choicePlaceId)) {
       throw new HttpError(400, 'invalid_request', 'That place was not one of the options.');
     }
-    res.json(await continuePlanning(session, body, plannerDeps(session)));
+    const result = await continuePlanning(session, body, plannerDeps(session));
+    record(result);
+    res.json(result);
   });
 
   // Manual fallback, step 1: search for a destination yourself
@@ -101,6 +111,10 @@ export function planRoutes(deps: AppDeps): Router {
     const body = parse(ManualRequest, req.body);
     const session = ownSession(req.params.sessionId, userId(res));
     if (!session.knownPlaces.has(body.destinationPlaceId)) throw new HttpError(400, 'invalid_request', 'Search for the place first.');
+    // A clock time that has already passed today is almost certainly a mistake; say so rather than plan a trip that is "late"
+    if (body.arriveBy && clockTimeToday(body.arriveBy, deps.now(), session.timeZone) <= deps.now()) {
+      throw new HttpError(400, 'invalid_request', 'That arrive-by time has already passed today. Choose a later time.');
+    }
     session.userChoices.add(body.destinationPlaceId); // the user picked it, so it isn't a guess
     const provider = deps.providerFactory(session.simulation === 'maps_down' ? 'maps_down' : 'none');
     try {

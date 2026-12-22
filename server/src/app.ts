@@ -8,6 +8,8 @@ import { HttpError, userId } from './routes/common.js';
 import { placeRoutes } from './routes/places.js';
 import { planRoutes } from './routes/plan.js';
 import { tripRoutes } from './routes/trips.js';
+import { createPool, PgTripStore } from './db/pgTripStore.js';
+import { MemoryTripStore, type TripStore } from './db/tripStore.js';
 
 export interface AppDeps {
   modelFactory: (simulation: string) => ChatModel;
@@ -15,6 +17,7 @@ export interface AppDeps {
   now: () => Date;
   demoMode: () => boolean;
   planLimiter: RequestHandler;
+  tripStore: TripStore;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -48,6 +51,8 @@ export function defaultDeps(): AppDeps {
     now: () => new Date(),
     demoMode: demoModeEnabled,
     planLimiter: planRateLimiter(),
+    // Postgres when DATABASE_URL is set; otherwise memory, so the app still runs (trips are lost on restart)
+    tripStore: process.env.DATABASE_URL ? new PgTripStore(createPool(process.env.DATABASE_URL)) : new MemoryTripStore(),
   };
 }
 
@@ -89,11 +94,12 @@ export function createApp(deps: AppDeps = defaultDeps()) {
       mapsProvider: deps.providerFactory('none').label,
       model: deps.modelFactory('none').name,
       demoMode: deps.demoMode(),
+      storage: deps.tripStore.label,
       simulations: deps.demoMode() ? SIMULATIONS : [],
     });
   });
   app.use('/api/plan', planRoutes(deps));
-  app.use('/api/trips', tripRoutes());
+  app.use('/api/trips', tripRoutes(deps));
   app.use('/api', placeRoutes(deps));
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found', message: 'No such endpoint.' }));

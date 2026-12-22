@@ -3,6 +3,7 @@ import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { UnavailableModel, type ChatModel } from '../src/ai/modelAdapter.js';
 import { createApp, planRateLimiter, type AppDeps } from '../src/app.js';
+import { MemoryTripStore, type TripStore } from '../src/db/tripStore.js';
 import { MockProvider } from '../src/maps/mockProvider.js';
 import { ScriptedModel } from './helpers/scriptedModel.js';
 
@@ -13,13 +14,14 @@ let demoMode = false;
 afterEach(() => { demoMode = false; });
 
 // App with a fixed model, the mock provider (honouring simulations) and a fixed clock
-function app(model: ChatModel, planPerMinute = 100) {
+function app(model: ChatModel, planPerMinute = 100, tripStore: TripStore = new MemoryTripStore()) {
   const deps: AppDeps = {
     modelFactory: () => model,
     providerFactory: (sim) => new MockProvider(sim === 'maps_down' ? { down: true } : {}),
     now: () => now,
     demoMode: () => demoMode,
     planLimiter: planRateLimiter(planPerMinute),
+    tripStore,
   };
   return createApp(deps);
 }
@@ -107,6 +109,17 @@ describe('REST API', () => {
     expect(manual.body.plan.status).toBe('ok');
   });
 
+  it('manual fallback refuses an arrive-by time that has already passed today', async () => {
+    const a = app(new UnavailableModel());
+    const first = await request(a).post('/api/plan').set('X-User-Id', USER).send(planBody);
+    await request(a).get(`/api/plan/${first.body.sessionId}/places`).query({ q: 'Kenmount Centre Mall' }).set('X-User-Id', USER);
+    // The fixed clock is 3:15 PM, so 2:00 PM is in the past
+    const res = await request(a).post(`/api/plan/${first.body.sessionId}/manual`).set('X-User-Id', USER)
+      .send({ destinationPlaceId: 'mock:mall-kenmount', arriveBy: '14:00' });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/already passed/);
+  });
+
   it('manual fallback refuses a place that was never searched', async () => {
     const a = app(new UnavailableModel());
     const first = await request(a).post('/api/plan').set('X-User-Id', USER).send(planBody);
@@ -131,8 +144,93 @@ describe('REST API', () => {
     expect(res.body.error).toBe('rate_limited');
   });
 
-  it('trip endpoints are stubbed until the database step (501)', async () => {
-    const res = await request(app(kenmountModel())).get('/api/trips').set('X-User-Id', USER);
-    expect(res.status).toBe(501);
+});
+
+// Plans the Kenmount trip on this store and returns what Confirm needs
+async function planOn(store: TripStore, deadline = { kind: 'none', clock_time: null, minutes: null }) {
+  const model = new ScriptedModel([
+    [{ name: 'geocode_place', args: { query: 'Kenmount Centre Mall' } }],
+    [{ name: 'propose_plan', args: { destination_place_id: 'mock:mall-kenmount', stops: [], keep_order: false, deadline, max_detour_minutes: null, objective: 'fastest' } }],
+  ]);
+  const a = app(model, 100, store);
+  const res = await request(a).post('/api/plan').set('X-User-Id', USER).send(planBody);
+  return { a, sessionId: res.body.sessionId as string, planId: res.body.plan.id as string, status: res.body.plan.status as string };
+}
+
+describe('Saving trips', () => {
+  it('saves a confirmed plan once, even when Confirm is retried with the same Idempotency-Key', async () => {
+    const store = new MemoryTripStore();
+    const { a, sessionId, planId } = await planOn(store);
+    const first = await request(a).post('/api/trips').set('X-User-Id', USER).set('Idempotency-Key', 'key-0001').send({ sessionId, planId });
+    expect(first.status).toBe(201);
+    expect(first.body.trip.destination.name).toContain('Kenmount');
+    const retry = await request(a).post('/api/trips').set('X-User-Id', USER).set('Idempotency-Key', 'key-0001').send({ sessionId, planId });
+    expect(retry.status).toBe(200);
+    expect(retry.body.duplicate).toBe(true);
+    expect(retry.body.trip.id).toBe(first.body.trip.id);
+    const list = await request(a).get('/api/trips').set('X-User-Id', USER);
+    expect(list.body.trips).toHaveLength(1);
+  });
+
+  it("never stores the user's starting coordinates", async () => {
+    const store = new MemoryTripStore();
+    const { a, sessionId, planId } = await planOn(store);
+    const res = await request(a).post('/api/trips').set('X-User-Id', USER).set('Idempotency-Key', 'key-0002').send({ sessionId, planId });
+    const saved = JSON.stringify(res.body.trip);
+    expect(saved).not.toContain(String(planBody.origin.lat));
+    expect(saved).not.toContain(String(planBody.origin.lng));
+    expect(res.body.trip.originLabel).toBe('Current location');
+  });
+
+  it('rejects a missing Idempotency-Key (400), an unknown plan (404) and a reused key for another plan (409)', async () => {
+    const store = new MemoryTripStore();
+    const one = await planOn(store);
+    const noKey = await request(one.a).post('/api/trips').set('X-User-Id', USER).send({ sessionId: one.sessionId, planId: one.planId });
+    expect(noKey.status).toBe(400);
+    const unknown = await request(one.a).post('/api/trips').set('X-User-Id', USER).set('Idempotency-Key', 'key-0003').send({ sessionId: one.sessionId, planId: 'made-up' });
+    expect(unknown.status).toBe(404);
+    await request(one.a).post('/api/trips').set('X-User-Id', USER).set('Idempotency-Key', 'key-0004').send({ sessionId: one.sessionId, planId: one.planId });
+    const two = await planOn(store);
+    const reused = await request(two.a).post('/api/trips').set('X-User-Id', USER).set('Idempotency-Key', 'key-0004').send({ sessionId: two.sessionId, planId: two.planId });
+    expect(reused.status).toBe(409);
+    expect(reused.body.error).toBe('idempotency_conflict');
+  });
+
+  it("another user can't save, see or delete your trip", async () => {
+    const store = new MemoryTripStore();
+    const { a, sessionId, planId } = await planOn(store);
+    const theirSave = await request(a).post('/api/trips').set('X-User-Id', OTHER_USER).set('Idempotency-Key', 'key-0005').send({ sessionId, planId });
+    expect(theirSave.status).toBe(404);
+    const mine = await request(a).post('/api/trips').set('X-User-Id', USER).set('Idempotency-Key', 'key-0006').send({ sessionId, planId });
+    expect((await request(a).get('/api/trips').set('X-User-Id', OTHER_USER)).body.trips).toHaveLength(0);
+    expect((await request(a).delete(`/api/trips/${mine.body.trip.id}`).set('X-User-Id', OTHER_USER)).status).toBe(404);
+    expect((await request(a).delete(`/api/trips/${mine.body.trip.id}`).set('X-User-Id', USER)).status).toBe(204);
+    expect((await request(a).get('/api/trips').set('X-User-Id', USER)).body.trips).toHaveLength(0);
+  });
+
+  it('clears all history for the user', async () => {
+    const store = new MemoryTripStore();
+    const { a, sessionId, planId } = await planOn(store);
+    await request(a).post('/api/trips').set('X-User-Id', USER).set('Idempotency-Key', 'key-0007').send({ sessionId, planId });
+    const cleared = await request(a).delete('/api/trips').set('X-User-Id', USER);
+    expect(cleared.body.deleted).toBe(1);
+    expect((await request(a).get('/api/trips').set('X-User-Id', USER)).body.trips).toHaveLength(0);
+  });
+
+  it("refuses to save a plan that can't reach the destination in time (409)", async () => {
+    const store = new MemoryTripStore();
+    const { a, sessionId, planId, status } = await planOn(store, { kind: 'in_minutes', clock_time: null, minutes: 1 } as never);
+    expect(status).toBe('infeasible');
+    const res = await request(a).post('/api/trips').set('X-User-Id', USER).set('Idempotency-Key', 'key-0008').send({ sessionId, planId });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('not_saveable');
+  });
+
+  it('retention deletes trips older than 30 days', async () => {
+    const store = new MemoryTripStore();
+    const { a, sessionId, planId } = await planOn(store);
+    await request(a).post('/api/trips').set('X-User-Id', USER).set('Idempotency-Key', 'key-0009').send({ sessionId, planId });
+    expect((await store.purgeExpired(new Date(Date.now() + 29 * 86_400_000))).trips).toBe(0);
+    expect((await store.purgeExpired(new Date(Date.now() + 31 * 86_400_000))).trips).toBe(1);
   });
 });
