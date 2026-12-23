@@ -58,6 +58,16 @@ export interface BuiltPlan {
   dropped: { label: string; reason: string }[];
   alternatives: { label: string; itinerary: Itinerary }[];
   dataSource: string;
+  args: { stops: RequestedStop[] }; // the stops that were asked for (the solver may drop optional ones)
+}
+
+export type StopCategory = 'fuel' | 'ev_charging' | 'coffee' | 'pharmacy' | 'grocery' | 'restaurant' | 'atm' | 'mall';
+
+// A stop as requested, before the solver picks a place for it
+export interface RequestedStop {
+  label: string;
+  category: StopCategory;
+  priority: 'must' | 'prefer';
 }
 
 export interface TraceStep {

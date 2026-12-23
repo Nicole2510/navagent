@@ -24,6 +24,14 @@ export interface DriveEvent {
   tone: 'ok' | 'warn' | 'info';
 }
 
+// What happened on the drive, for the "You've arrived" pop-up
+export interface ArrivalSummary {
+  destination: string;
+  stopsMade: string[];
+  reroutes: number;
+  driveMinutes: number; // simulated driving time (readings × 3 s)
+}
+
 // Where the car is drawn, and which way it faces (degrees clockwise from north)
 export interface CarState {
   position: LatLng;
@@ -82,6 +90,7 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
   const [log, setLog] = useState<DriveEvent[]>([]);
   const [pausedAt, setPausedAt] = useState<string | null>(null); // name of the stop the car is waiting at
   const [visited, setVisited] = useState<string[]>([]); // place ids of stops already made
+  const [arrival, setArrival] = useState<ArrivalSummary | null>(null);
   const timer = useRef<number | null>(null);
   const frame = useRef<number | null>(null);
   const resumeRef = useRef<(() => void) | null>(null);
@@ -97,6 +106,7 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
     resumeRef.current = null;
     setRunning(false);
     setPausedAt(null);
+    setArrival(null);
     if (clear) {
       setCar(null);
       setRoute(null);
@@ -129,6 +139,8 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
     let busy = false; // waiting for the server
     let paused = false; // waiting at a stop for "Continue driving"
     let lastAction = '';
+    let reroutes = 0;
+    const stopsMade: string[] = [];
     const tracker = new OffRouteTracker(line);
 
     // Smooth movement: between readings the car slides along the road line (display only; the tracker sees readings)
@@ -173,6 +185,7 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
         paused = true;
         setPausedAt(s.name);
         setVisited((v) => [...v, s.id]);
+        stopsMade.push(s.name);
         add({ text: `Stopped at ${s.name} (planned ${s.dwell} min)`, tone: 'ok' });
         resumeRef.current = () => {
           paused = false;
@@ -237,6 +250,7 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
           legEnds = legEndFractions(next.legs);
           tracker.setRoute(next.polyline);
           setRoute(next.polyline);
+          reroutes++;
           add({ text: `New route: ${Math.round(next.durationSeconds / 60)} min, ${(next.distanceMeters / 1000).toFixed(1)} km`, tone: 'ok' });
         } catch (err) {
           if (stale()) return;
@@ -254,6 +268,16 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
         if (timer.current !== null) window.clearInterval(timer.current);
         timer.current = null;
         setRunning(false);
+        // Show the pop-up once the car has finished its last slide
+        window.setTimeout(() => {
+          if (stale()) return;
+          setArrival({
+            destination: plan.destination.name,
+            stopsMade,
+            reroutes,
+            driveMinutes: Math.max(1, Math.round((tick * SIM_MS_PER_TICK) / 60_000)),
+          });
+        }, TICK_MS);
         window.setTimeout(() => {
           if (stale() || frame.current === null) return;
           cancelAnimationFrame(frame.current); // let the last slide finish, then stop animating
@@ -270,6 +294,8 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
     log,
     pausedAt,
     visited,
+    arrival,
+    dismissArrival: () => setArrival(null),
     start,
     stop: () => stop(),
     resume: () => resumeRef.current?.(),

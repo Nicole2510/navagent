@@ -1,6 +1,7 @@
 // Layout: a full-screen map with a floating planning card on the left.
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import AgentTrace from './components/AgentTrace';
+import ArrivalModal from './components/ArrivalModal';
 import ClarifyOptions from './components/ClarifyOptions';
 import ConflictCard from './components/ConflictCard';
 import DrivePanel from './components/DrivePanel';
@@ -12,6 +13,7 @@ import MapIcon from './components/MapIcon';
 import MapView from './components/MapView';
 import RouteSummary from './components/RouteSummary';
 import StartPointPicker from './components/StartPointPicker';
+import StopEditor, { type StopChoice } from './components/StopEditor';
 import StopList from './components/StopList';
 import { useGeolocation } from './hooks/useGeolocation';
 import { api, ApiError } from './lib/api';
@@ -20,6 +22,9 @@ import type { AppConfig, LatLng, PlaceCard, PlanResponse } from './lib/types';
 
 // One shared empty list: a new [] each render would look "changed" to MapView and re-zoom the map
 const NO_OPTIONS: PlaceCard[] = [];
+
+// Provider name without its details, e.g. "OpenStreetMap" or "Simulated data"
+const shortSource = (label: string) => label.split(/ \(| · /)[0];
 
 // Readable names for the server's demo scenario IDs, with what each one shows
 const SCENARIOS: Record<string, { label: string; hint: string }> = {
@@ -95,13 +100,14 @@ export default function App() {
     if (response) send(() => api.reply(response.sessionId, { choicePlaceId: placeId }));
   }
 
-  // Accepts one of the solver's alternatives as a follow-up message to the agent
-  function pickAlternative(label: string) {
-    if (response) send(() => api.reply(response.sessionId, { text: `I'll take this option: ${label}` }));
+  // Re-plans with the user's choice of stops (stop editor or a solver alternative), without the AI
+  function editStops(stops: StopChoice[], dropDeadline = false) {
+    if (response?.state === 'proposal') send(() => api.editPlan(response.sessionId, response.plan.id, stops, dropDeadline));
   }
 
   // Clears the current result so a new trip can be planned
   function startOver() {
+    drive.stop();
     setResponse(null);
     setError(null);
   }
@@ -124,6 +130,9 @@ export default function App() {
     [proposal, drive.route],
   );
 
+  // A result is on screen (clarify, plan or fallback): the search form gives way to the trip
+  const planned = response !== null;
+
   return (
     <div className="app">
       <aside className="panel">
@@ -142,8 +151,20 @@ export default function App() {
         )}
 
         <div className="panel-body" hidden={view !== 'plan'}>
-          <h1>Plan your trip</h1>
+          <h1>{planned ? 'Your trip' : 'Plan your trip'}</h1>
 
+          {/* Once a result is shown, the request is fixed: a new trip starts over instead of editing it in place */}
+          {planned && (
+            <div className="request-bar">
+              <div className="request-text">
+                {start && <div className="small muted">From {start.label}</div>}
+                <div>“{text.trim()}”</div>
+              </div>
+              <button className="btn-secondary" onClick={startOver} disabled={loading}>+ New trip</button>
+            </div>
+          )}
+
+          {!planned && (<>
           {/* Starting point: GPS, or a place the user picks when location is off */}
           <div className="start-line">
             {geo.status === 'locating' && !manualStart && <span className="muted">Finding your location…</span>}
@@ -197,7 +218,7 @@ export default function App() {
             </div>
           )}
 
-          {!response && !loading && (
+          {!loading && (
             <div className="chips">
               {EXAMPLES.map((ex) => (
                 <button key={ex.label} className={`chip${text === ex.text ? ' chip-active' : ''}`} title={ex.text} onClick={() => setText(ex.text)}>
@@ -206,15 +227,10 @@ export default function App() {
               ))}
             </div>
           )}
+          </>)}
 
-          {loading && <p className="muted">Planning your trip… this can take a few seconds.</p>}
+          {loading && <p className="muted">{planned ? 'Updating your trip…' : 'Planning your trip… this can take a few seconds.'}</p>}
           {error && <p className="error">{error}</p>}
-
-          {response && !loading && (
-            <div className="results-bar">
-              <button className="link" onClick={startOver}>← Start over</button>
-            </div>
-          )}
 
           {/* Recovery is otherwise invisible: surface it when any step needed a retry */}
           {response?.trace.some((t) => (t.attempts ?? 1) > 1) && (
@@ -225,7 +241,10 @@ export default function App() {
             <ClarifyOptions question={response.question} options={response.options} busy={loading} onChoose={choose} />
           )}
 
-          {proposal && infeasible && <ConflictCard plan={proposal} busy={loading} onPick={pickAlternative} />}
+          {/* Editing re-plans the route, so it is locked while the simulated drive runs */}
+          {proposal && !drive.running && <StopEditor stops={proposal.args.stops} busy={loading} onChange={(stops) => editStops(stops)} />}
+
+          {proposal && infeasible && <ConflictCard plan={proposal} busy={loading} onPick={editStops} />}
 
           {proposal && !infeasible && start && (
             <section className="results">
@@ -282,7 +301,7 @@ export default function App() {
 
         <footer className="panel-footer muted small">
           {config
-            ? `AI: ${config.model === 'unavailable' ? 'off (no API key)' : config.model} · Maps: ${config.mapsProvider} · Storage: ${config.storage}${config.demoMode ? ' · demo mode' : ''}`
+            ? `AI: ${config.model === 'unavailable' ? 'off (no API key)' : config.model} · ${shortSource(config.mapsProvider)} · no live traffic${config.demoMode ? ' · demo mode' : ''}`
             : 'Connecting…'}
         </footer>
       </aside>
@@ -297,6 +316,8 @@ export default function App() {
         onPick={pickStart}
         onCancelPick={cancelPick}
       />
+
+      {drive.arrival && <ArrivalModal summary={drive.arrival} onClose={drive.dismissArrival} />}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 // The only file that talks to the server. Every request carries the anonymous user id.
-import type { AppConfig, LatLng, PlaceCard, PlanResponse, RouteResult, SavedTrip } from './types';
+import type { AppConfig, LatLng, PlaceCard, PlanResponse, RouteResult, SavedTrip, StopCategory } from './types';
 
 const USER_KEY = 'navagent.userId';
 
@@ -61,6 +61,9 @@ export const api = {
     call<{ places: PlaceCard[] }>('GET', `/plan/${sessionId}/places?q=${encodeURIComponent(q)}`),
   manualPlan: (sessionId: string, destinationPlaceId: string, arriveBy: string | null) =>
     call<PlanResponse>('POST', `/plan/${sessionId}/manual`, { destinationPlaceId, arriveBy }),
+  // Re-plan with the user's choice of stops, without the AI
+  editPlan: (sessionId: string, planId: string, stops: { category: StopCategory; priority: 'must' | 'prefer' }[], dropDeadline = false) =>
+    call<PlanResponse>('POST', `/plan/${sessionId}/edit`, { planId, stops, dropDeadline }),
   searchStart: (q: string) => call<{ places: PlaceCard[] }>('GET', `/places/search?q=${encodeURIComponent(q)}`),
   // heading: direction of travel in degrees (0–360), so the new route starts forward instead of with a U-turn
   reroute: (points: LatLng[], heading?: number) => call<{ route: RouteResult }>('POST', '/route', { points, heading }),

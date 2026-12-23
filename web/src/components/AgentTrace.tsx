@@ -18,6 +18,9 @@ export default function AgentTrace({ response }: Props) {
   if (promptVersion === 'manual') {
     return <p className="small muted trace-note">Planned without the AI (manual fallback).</p>;
   }
+  if (promptVersion === 'edit') {
+    return <p className="small muted trace-note">Stops edited by you: re-planned by the solver, no AI used.</p>;
+  }
   const totalMs = trace.reduce((sum, t) => sum + t.latencyMs, 0);
   return (
     <details className="trace">

@@ -1,10 +1,19 @@
 // Shown when no plan meets every request: the solver's reasons, then its alternatives to pick from.
+// Picking one applies it directly (no AI): its stops are kept, and "arrive late" drops the deadline.
 import type { BuiltPlan } from '../lib/types';
+import type { StopChoice } from './StopEditor';
 
 interface Props {
   plan: BuiltPlan;
   busy: boolean;
-  onPick: (label: string) => void;
+  onPick: (stops: StopChoice[], dropDeadline: boolean) => void;
+}
+
+type Alternative = BuiltPlan['alternatives'][number];
+
+// The stops of an alternative, and whether choosing it means accepting a late arrival
+function choiceOf(alt: Alternative): [StopChoice[], boolean] {
+  return [alt.itinerary.stops.map((s) => ({ category: s.category as StopChoice['category'], priority: s.priority })), alt.itinerary.meetsDeadline === false];
 }
 
 export default function ConflictCard({ plan, busy, onPick }: Props) {
@@ -21,7 +30,7 @@ export default function ConflictCard({ plan, busy, onPick }: Props) {
           <ul className="option-list">
             {plan.alternatives.map((alt) => (
               <li key={alt.label}>
-                <button className="option" disabled={busy} onClick={() => onPick(alt.label)}>
+                <button className="option" disabled={busy} onClick={() => onPick(...choiceOf(alt))}>
                   <strong>{alt.label}</strong>
                   <span className="small muted">
                     {alt.itinerary.stops.length === 0 ? 'No stops' : alt.itinerary.stops.map((s) => s.place.name).join(' → ')}

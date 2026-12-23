@@ -243,3 +243,66 @@ describe('Saving trips', () => {
     expect((await store.purgeExpired(new Date(Date.now() + 31 * 86_400_000))).trips).toBe(1);
   });
 });
+
+// Plans Kenmount Centre Mall with a fuel stop and a coffee stop, then returns what an edit needs
+async function planWithStops(deadline: unknown = { kind: 'none', clock_time: null, minutes: null }) {
+  const model = new ScriptedModel([
+    [{ name: 'geocode_place', args: { query: 'Kenmount Centre Mall' } }],
+    [
+      { name: 'search_nearby_places', args: { category: 'fuel', near: 'along_route', destination_place_id: 'mock:mall-kenmount' } },
+      { name: 'search_nearby_places', args: { category: 'coffee', near: 'along_route', destination_place_id: 'mock:mall-kenmount' } },
+    ],
+    [{
+      name: 'propose_plan',
+      args: {
+        destination_place_id: 'mock:mall-kenmount', keep_order: false, deadline, max_detour_minutes: null, objective: 'fastest',
+        stops: [
+          { label: 'Fuel', category: 'fuel', priority: 'must', place_ids: ['mock:fuel-kenmount', 'mock:fuel-north'], dwell_minutes: null, requires_wheelchair_access: false },
+          { label: 'Coffee', category: 'coffee', priority: 'must', place_ids: ['mock:coffee-quietcup', 'mock:coffee-brewhaven'], dwell_minutes: null, requires_wheelchair_access: false },
+        ],
+      },
+    }],
+  ]);
+  const a = app(model);
+  const res = await request(a).post('/api/plan').set('X-User-Id', USER).send(planBody);
+  return { a, sessionId: res.body.sessionId as string, plan: res.body.plan };
+}
+
+describe('Editing stops (no AI)', () => {
+  it('removes a stop, adds a new stop type from a verified search, and makes a stop optional', async () => {
+    const { a, sessionId, plan } = await planWithStops();
+    expect(plan.itinerary.stops.map((s: any) => s.category).sort()).toEqual(['coffee', 'fuel']);
+    const res = await request(a).post(`/api/plan/${sessionId}/edit`).set('X-User-Id', USER)
+      .send({ planId: plan.id, stops: [{ category: 'fuel', priority: 'prefer' }, { category: 'pharmacy', priority: 'must' }] });
+    expect(res.status).toBe(200);
+    expect(res.body.promptVersion).toBe('edit');
+    expect(res.body.model).toBe('none');
+    const stops = res.body.plan.itinerary.stops;
+    expect(stops.map((s: any) => s.category).sort()).toEqual(['fuel', 'pharmacy']);
+    expect(stops.find((s: any) => s.category === 'fuel').priority).toBe('prefer');
+    expect(stops.find((s: any) => s.category === 'pharmacy').place.id).toMatch(/^mock:pharm-/); // a real searched place
+  });
+
+  it('accepting "arrive late" drops the deadline; otherwise the original deadline clock time is kept', async () => {
+    const { a, sessionId, plan } = await planWithStops({ kind: 'in_minutes', clock_time: null, minutes: 1 });
+    expect(plan.status).toBe('infeasible');
+    const all = plan.alternatives[0].itinerary.stops.map((s: any) => ({ category: s.category, priority: s.priority }));
+    const kept = await request(a).post(`/api/plan/${sessionId}/edit`).set('X-User-Id', USER).send({ planId: plan.id, stops: all });
+    expect(kept.body.plan.status).toBe('infeasible');
+    expect(kept.body.plan.deadline).toBe(plan.deadline); // same clock time, not a fresh "1 minute"
+    const late = await request(a).post(`/api/plan/${sessionId}/edit`).set('X-User-Id', USER).send({ planId: plan.id, stops: all, dropDeadline: true });
+    expect(late.body.plan.status).toBe('ok');
+    expect(late.body.plan.deadline).toBeNull();
+  });
+
+  it('rejects duplicate stop types (400) and plans that are not in this session (404)', async () => {
+    const { a, sessionId, plan } = await planWithStops();
+    const dup = await request(a).post(`/api/plan/${sessionId}/edit`).set('X-User-Id', USER)
+      .send({ planId: plan.id, stops: [{ category: 'fuel', priority: 'must' }, { category: 'fuel', priority: 'prefer' }] });
+    expect(dup.status).toBe(400);
+    const unknown = await request(a).post(`/api/plan/${sessionId}/edit`).set('X-User-Id', USER).send({ planId: 'made-up', stops: [] });
+    expect(unknown.status).toBe(404);
+    const other = await request(a).post(`/api/plan/${sessionId}/edit`).set('X-User-Id', OTHER_USER).send({ planId: plan.id, stops: [] });
+    expect(other.status).toBe(404);
+  });
+});

@@ -8,8 +8,7 @@
   "scripts": {
     "dev": "concurrently -n server,web -c blue,green \"npm:dev -w server\" \"npm:dev -w web\"",
     "test": "npm test -w server",
-    "db:setup": "npm run db:setup -w server",
-    "eval": "npm run eval -w server"
+    "db:setup": "npm run db:setup -w server"
   },
   "devDependencies": {
     "concurrently": "^9.2.5"

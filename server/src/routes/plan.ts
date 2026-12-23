@@ -6,6 +6,8 @@ import { card, continuePlanning, startPlanning, type PlanResponse } from '../ai/
 import { createSession, getSession, rememberPlaces, type PlanSession } from '../ai/session.js';
 import { withRetry } from '../ai/tools.js';
 import { ProviderError, SIMULATIONS } from '../maps/index.js';
+import { CATEGORIES } from '../maps/types.js';
+import { editPlan, STOP_LABELS } from '../ai/editPlan.js';
 import { clockTimeToday } from '../planning/time.js';
 import type { AppDeps } from '../app.js';
 import { HttpError, parse, userId } from './common.js';
@@ -29,6 +31,15 @@ const PlaceQuery = z.object({ q: z.string().trim().min(2).max(120) });
 const ManualRequest = z.strictObject({
   destinationPlaceId: z.string().min(1).max(200),
   arriveBy: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(), // "HH:MM"
+});
+
+const EditRequest = z.strictObject({
+  planId: z.string().min(1).max(100),
+  stops: z
+    .array(z.strictObject({ category: z.enum(CATEGORIES), priority: z.enum(['must', 'prefer']) }))
+    .max(4)
+    .refine((s) => new Set(s.map((x) => x.category)).size === s.length, 'each stop type only once'),
+  dropDeadline: z.boolean().optional(), // true when the user accepts arriving late
 });
 
 // True if the browser sent a real IANA time zone such as "America/St_Johns"
@@ -131,6 +142,26 @@ export function planRoutes(deps: AppDeps): Router {
       );
       if (r.kind !== 'plan') throw new HttpError(400, 'invalid_request', 'Could not plan to that place.');
       res.json({ state: 'proposal', sessionId: session.id, plan: r.plan, trace: [], promptVersion: 'manual', model: 'none', usage: { inputTokens: 0, outputTokens: 0 } });
+    } catch (e) {
+      if (e instanceof ProviderError) throw new HttpError(503, 'maps_unavailable', "The maps service isn't responding. Please try again shortly.");
+      throw e;
+    }
+  });
+
+  // Edit the stops of a plan the server made (remove, add, required/optional, or pick a solver alternative). No AI
+  router.post('/:sessionId/edit', async (req, res) => {
+    const body = parse(EditRequest, req.body);
+    const session = ownSession(req.params.sessionId, userId(res));
+    const base = session.plans.get(body.planId);
+    if (!base) throw new HttpError(404, 'not_found', 'That plan has expired. Plan the trip again.');
+    const provider = deps.providerFactory(session.simulation);
+    try {
+      const r = await editPlan(base, body.stops, body.dropDeadline ?? false, session, provider, deps.now());
+      if (r.kind === 'no_places') {
+        throw new HttpError(422, 'no_places', `No verified ${STOP_LABELS[r.category].toLowerCase()} places were found along this route.`);
+      }
+      if (r.kind !== 'plan') throw new HttpError(400, 'invalid_request', 'Could not re-plan with those stops.');
+      res.json({ state: 'proposal', sessionId: session.id, plan: r.plan, trace: [], promptVersion: 'edit', model: 'none', usage: { inputTokens: 0, outputTokens: 0 } });
     } catch (e) {
       if (e instanceof ProviderError) throw new HttpError(503, 'maps_unavailable', "The maps service isn't responding. Please try again shortly.");
       throw e;

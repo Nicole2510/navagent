@@ -7,7 +7,6 @@
     "start": "tsx --env-file=../.env src/index.ts",
     "test": "vitest run",
     "db:setup": "tsx --env-file=../.env src/db/setup.ts",
-    "eval": "tsx --env-file=../.env test/eval/runEval.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
