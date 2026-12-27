@@ -1,4 +1,4 @@
-// The user's saved trips, newest first, with delete and clear-all.
+// The user's saved trips, newest first: plan one again, delete one, or clear all.
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../lib/api';
 import { distance, duration, time } from '../lib/format';
@@ -6,9 +6,12 @@ import type { SavedTrip } from '../lib/types';
 
 interface Props {
   storage: string | undefined;
+  canPlan: boolean; // false until there is a starting point
+  // Re-plans the saved request from where you are now: fresh times and places, never the stale saved route
+  onPlanAgain: (requestText: string) => void;
 }
 
-export default function TripHistory({ storage }: Props) {
+export default function TripHistory({ storage, canPlan, onPlanAgain }: Props) {
   const [trips, setTrips] = useState<SavedTrip[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -69,7 +72,17 @@ export default function TripHistory({ storage }: Props) {
               </span>
               <span className="small muted">“{t.requestText}” · saved {new Date(t.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
             </div>
-            <button className="icon-btn" aria-label={`Delete trip to ${t.destination.name}`} onClick={() => remove(t.id)}>✕</button>
+            <div className="history-actions">
+              <button
+                className="btn-secondary"
+                onClick={() => onPlanAgain(t.requestText)}
+                disabled={!canPlan}
+                title={canPlan ? 'Plan this trip again from where you are now' : 'Choose a starting point first'}
+              >
+                Plan again
+              </button>
+              <button className="icon-btn" aria-label={`Delete trip to ${t.destination.name}`} onClick={() => remove(t.id)}>✕</button>
+            </div>
           </li>
         ))}
       </ul>

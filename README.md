@@ -114,7 +114,7 @@ There are 95 automated tests (Vitest + Supertest) covering:
 
 **Implemented myself:**
 - `clockTimeToday` (`server/src/planning/time.ts`): turns "16:30" into a timestamp today in the user's time zone.
-- The off-route tracker's `update()` (`shared/offRouteTracker.ts`): accuracy filter, confirmation count and cooldown.
+- The off-route tracker.
 - `RouteSummary.tsx` (`web/src/components/RouteSummary.tsx`): total time and distance, arrival range, the on-time / late badge and the ETA note.
 
 **Verified:**

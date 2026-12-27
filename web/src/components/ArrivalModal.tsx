@@ -62,7 +62,6 @@ export default function ArrivalModal({ summary, onClose }: Props) {
             <strong>{summary.reroutes === 0 ? 'No' : `${summary.reroutes}× after going off route`}</strong>
           </li>
         </ul>
-        <p className="small muted">Simulated drive: no real GPS or traffic was used.</p>
         <button ref={done} className="btn-primary" onClick={onClose}>Done</button>
       </div>
     </div>

@@ -295,6 +295,43 @@ describe('Editing stops (no AI)', () => {
     expect(late.body.plan.deadline).toBeNull();
   });
 
+  it('lets the user pick a specific place for a stop, keeps that pick on later edits, and can hand the choice back', async () => {
+    const { a, sessionId, plan } = await planWithStops();
+    const fuelIds = plan.stopOptions.fuel.map((o: any) => o.placeId);
+    expect(fuelIds.length).toBeGreaterThan(1); // every verified option is offered, with names
+    expect(plan.stopOptions.fuel[0].name).toBeTruthy();
+    const best = plan.itinerary.stops.find((s: any) => s.category === 'fuel').place.id;
+    const other = fuelIds.find((id: string) => id !== best);
+    const coffee = { category: 'coffee', priority: 'must' };
+
+    // Pick the station the solver didn't choose
+    const picked = await request(a).post(`/api/plan/${sessionId}/edit`).set('X-User-Id', USER)
+      .send({ planId: plan.id, stops: [{ category: 'fuel', priority: 'must', placeId: other }, coffee] });
+    expect(picked.status).toBe(200);
+    expect(picked.body.plan.itinerary.stops.find((s: any) => s.category === 'fuel').place.id).toBe(other);
+    expect(picked.body.plan.stopOptions.fuel.map((o: any) => o.placeId)).toEqual(fuelIds); // all options still offered
+
+    // A later edit that doesn't mention the place keeps the user's pick
+    const kept = await request(a).post(`/api/plan/${sessionId}/edit`).set('X-User-Id', USER)
+      .send({ planId: picked.body.plan.id, stops: [{ category: 'fuel', priority: 'prefer' }, coffee] });
+    expect(kept.body.plan.itinerary.stops.find((s: any) => s.category === 'fuel').place.id).toBe(other);
+
+    // null hands the choice back to the solver, which picks the best station again
+    const auto = await request(a).post(`/api/plan/${sessionId}/edit`).set('X-User-Id', USER)
+      .send({ planId: kept.body.plan.id, stops: [{ category: 'fuel', priority: 'must', placeId: null }, coffee] });
+    expect(auto.body.plan.itinerary.stops.find((s: any) => s.category === 'fuel').place.id).toBe(best);
+  });
+
+  it('refuses a picked place that is not one of that stop\'s verified options (400)', async () => {
+    const { a, sessionId, plan } = await planWithStops();
+    const coffeeId = plan.stopOptions.coffee[0].placeId; // a real place, but a café, not a fuel option
+    for (const placeId of ['mock:made-up', coffeeId]) {
+      const res = await request(a).post(`/api/plan/${sessionId}/edit`).set('X-User-Id', USER)
+        .send({ planId: plan.id, stops: [{ category: 'fuel', priority: 'must', placeId }] });
+      expect(res.status).toBe(400);
+    }
+  });
+
   it('rejects duplicate stop types (400) and plans that are not in this session (404)', async () => {
     const { a, sessionId, plan } = await planWithStops();
     const dup = await request(a).post(`/api/plan/${sessionId}/edit`).set('X-User-Id', USER)

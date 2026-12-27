@@ -59,6 +59,14 @@ export interface BuiltPlan {
   alternatives: { label: string; itinerary: Itinerary }[];
   dataSource: string;
   args: { stops: RequestedStop[] }; // the stops that were asked for (the solver may drop optional ones)
+  stopOptions: Partial<Record<StopCategory, StopOption[]>>; // every verified place per stop type, to pick from
+}
+
+// A verified place the user can pick for a stop
+export interface StopOption {
+  placeId: string;
+  name: string;
+  address: string;
 }
 
 export type StopCategory = 'fuel' | 'ev_charging' | 'coffee' | 'pharmacy' | 'grocery' | 'restaurant' | 'atm' | 'mall';
@@ -68,6 +76,7 @@ export interface RequestedStop {
   label: string;
   category: StopCategory;
   priority: 'must' | 'prefer';
+  place_ids: string[]; // one id means the user picked that exact place
 }
 
 export interface TraceStep {

@@ -18,7 +18,7 @@ import StopList from './components/StopList';
 import { useGeolocation } from './hooks/useGeolocation';
 import { api, ApiError } from './lib/api';
 import { browserTimeZone } from './lib/format';
-import type { AppConfig, LatLng, PlaceCard, PlanResponse } from './lib/types';
+import type { AppConfig, LatLng, PlaceCard, PlanResponse, StopCategory } from './lib/types';
 
 // One shared empty list: a new [] each render would look "changed" to MapView and re-zoom the map
 const NO_OPTIONS: PlaceCard[] = [];
@@ -95,6 +95,15 @@ export default function App() {
     }));
   }
 
+  // A saved trip, planned again: back to the planner with its original request, from the current start and time
+  function planAgain(requestText: string) {
+    drive.stop();
+    setResponse(null);
+    setText(requestText);
+    setView('plan');
+    planText(requestText);
+  }
+
   // Answers the agent's question with the ID of a place it offered
   function choose(placeId: string) {
     if (response) send(() => api.reply(response.sessionId, { choicePlaceId: placeId }));
@@ -103,6 +112,16 @@ export default function App() {
   // Re-plans with the user's choice of stops (stop editor or a solver alternative), without the AI
   function editStops(stops: StopChoice[], dropDeadline = false) {
     if (response?.state === 'proposal') send(() => api.editPlan(response.sessionId, response.plan.id, stops, dropDeadline));
+  }
+
+  // Swaps the place for one stop (null = let the solver pick again); the other stops keep their current choices
+  function changePlace(category: StopCategory, placeId: string | null) {
+    if (response?.state !== 'proposal') return;
+    editStops(response.plan.args.stops.map((s) => ({
+      category: s.category,
+      priority: s.priority,
+      ...(s.category === category ? { placeId } : {}),
+    })));
   }
 
   // Clears the current result so a new trip can be planned
@@ -146,7 +165,7 @@ export default function App() {
 
         {view === 'trips' && (
           <div className="panel-body">
-            <TripHistory storage={config?.storage} />
+            <TripHistory storage={config?.storage} canPlan={Boolean(start)} onPlanAgain={planAgain} />
           </div>
         )}
 
@@ -252,15 +271,27 @@ export default function App() {
               {response && proposal.itinerary && (
                 <SaveTripButton key={proposal.id} sessionId={response.sessionId} planId={proposal.id} onSaved={() => {}} />
               )}
-              {proposal.itinerary && <StopList plan={proposal} originLabel={start.label} visited={drive.visited} />}
+              {proposal.itinerary && (
+                <StopList
+                  plan={proposal}
+                  originLabel={start.label}
+                  visited={drive.visited}
+                  busy={loading}
+                  onChangePlace={drive.running ? undefined : changePlace}
+                />
+              )}
               {proposal.route && (
                 <DrivePanel
                   running={drive.running}
                   pausedAt={drive.pausedAt}
+                  rerouting={drive.rerouting}
                   log={drive.log}
+                  voice={drive.voice}
+                  voiceSupported={drive.voiceSupported}
                   onStart={drive.start}
                   onStop={drive.stop}
                   onResume={drive.resume}
+                  onToggleVoice={drive.toggleVoice}
                 />
               )}
               {proposal.explanation.length > 0 && (

@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import type { RequestedStop, StopCategory } from '../lib/types';
 
-export type StopChoice = { category: StopCategory; priority: 'must' | 'prefer' };
+// placeId: a specific place for the stop; null lets the solver choose; left out keeps the current choice
+export type StopChoice = { category: StopCategory; priority: 'must' | 'prefer'; placeId?: string | null };
 
 interface Props {
   stops: RequestedStop[];
@@ -40,7 +41,6 @@ export default function StopEditor({ stops, busy, onChange }: Props) {
     <section className="stop-editor">
       <div className="stop-editor-head">
         <strong>Your stops</strong>
-        <span className="small muted">Changes re-plan instantly, no AI needed</span>
       </div>
       <div className="chips chips-row">
         {stops.map((s) => (

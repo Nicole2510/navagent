@@ -7,6 +7,7 @@ import { pointAlong, polylineLengthMeters } from '../../../shared/geo';
 import { OffRouteTracker, type TrackerDecision } from '../../../shared/offRouteTracker';
 import { api, ApiError } from '../lib/api';
 import type { BuiltPlan, LatLng } from '../lib/types';
+import { loadVoicePref, saveVoicePref, speak, stopSpeaking, voiceSupported } from '../lib/voice';
 
 const TICK_MS = 600; // real time between fake GPS readings
 const SIM_MS_PER_TICK = 3_000; // simulated time per reading, so the 30 s reroute cooldown is 10 readings
@@ -18,6 +19,11 @@ const NOISY_ACCURACY_M = 120;
 const WRONG_TURN_AT = 0.35; // how far along the first route the wrong turn happens
 const WRONG_TURN_DISTANCE_M = 600; // the wrong turn heads for a point this far off to the side, by real roads
 const MIN_DETOUR_M = 100; // shorter detour routes are replaced by a straight line so the car really leaves the route
+const APPROACH_M = 300; // "Approaching …" is spoken this far before a stop
+const REROUTE_PAUSE_MS = 1_500; // the car waits at least this long while rerouting, so the change is visible and heard
+
+// Resolves after a delay
+const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
 export interface DriveEvent {
   text: string;
@@ -91,14 +97,30 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
   const [pausedAt, setPausedAt] = useState<string | null>(null); // name of the stop the car is waiting at
   const [visited, setVisited] = useState<string[]>([]); // place ids of stops already made
   const [arrival, setArrival] = useState<ArrivalSummary | null>(null);
+  const [rerouting, setRerouting] = useState(false); // the car is stopped while a new route is found
   const timer = useRef<number | null>(null);
   const frame = useRef<number | null>(null);
   const resumeRef = useRef<(() => void) | null>(null);
   const runId = useRef(0); // changes on every start/stop, so a server reply for an old drive is ignored
+  const [voice, setVoice] = useState(loadVoicePref);
+  const voiceRef = useRef(voice); // the drive's timer reads the latest choice through this ref
+
+  // Speaks only when the user has voice on
+  const announce = (text: string) => {
+    if (voiceRef.current) speak(text);
+  };
+
+  function toggleVoice() {
+    const on = !voiceRef.current;
+    voiceRef.current = on;
+    setVoice(on);
+    saveVoicePref(on);
+  }
 
   // Stops the drive; clear also removes the car, the rerouted line and the log
   function stop(clear = true) {
     runId.current++;
+    stopSpeaking();
     if (timer.current !== null) window.clearInterval(timer.current);
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     timer.current = null;
@@ -107,6 +129,7 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
     setRunning(false);
     setPausedAt(null);
     setArrival(null);
+    setRerouting(false);
     if (clear) {
       setCar(null);
       setRoute(null);
@@ -140,7 +163,10 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
     let paused = false; // waiting at a stop for "Continue driving"
     let lastAction = '';
     let reroutes = 0;
+    let approachSaid = -1; // index in remaining of the last stop "Approaching …" was spoken for
     const stopsMade: string[] = [];
+    // Where the car heads next, for the voice: the next stop, or the destination after the last one
+    const nextName = () => (nextStop < remaining.length ? remaining[nextStop].name : plan.destination.name);
     const tracker = new OffRouteTracker(line);
 
     // Smooth movement: between readings the car slides along the road line (display only; the tracker sees readings)
@@ -170,6 +196,7 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
 
     setRunning(true);
     add({ text: 'Simulated drive started (fake GPS, one reading every 3 s of drive time)', tone: 'info' });
+    announce(remaining.length ? `Starting route. First stop: ${nextName()}.` : `Starting route to ${plan.destination.name}.`);
     frame.current = requestAnimationFrame(animate);
 
     timer.current = window.setInterval(async () => {
@@ -187,16 +214,24 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
         setVisited((v) => [...v, s.id]);
         stopsMade.push(s.name);
         add({ text: `Stopped at ${s.name} (planned ${s.dwell} min)`, tone: 'ok' });
+        announce(`You've reached ${s.name}.`);
         resumeRef.current = () => {
           paused = false;
           nextStop++;
           resumeRef.current = null;
           setPausedAt(null);
           add({ text: 'Continuing', tone: 'info' });
+          announce(`Continuing to ${nextName()}.`);
         };
         return;
       }
       slideTo(target);
+
+      // A heads-up shortly before the next stop, said once per stop
+      if (!onDetour && nextStop < remaining.length && approachSaid !== nextStop && legEnds[nextStop] * length - driven <= APPROACH_M) {
+        approachSaid = nextStop;
+        announce(`Approaching ${remaining[nextStop].name}.`);
+      }
 
       // 2. The wrong turn (once): leave the route on real roads, heading for a point off to the side
       if (!onDetour && !tookWrongTurn && driven / length >= WRONG_TURN_AT) {
@@ -236,14 +271,17 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
 
       // 5. Reroute: a new route from here through the stops not yet visited
       if (decision.action === 'reroute') {
-        busy = true;
+        busy = true; // the car stops: no readings are taken until the new route is in
+        setRerouting(true);
+        announce('Off route. Rerouting.');
         try {
           remaining = remaining.slice(nextStop); // stops already made are not visited again
           nextStop = 0;
           const points = [position, ...remaining.map((s) => s.location), plan.destination.location];
           // Send which way the car faces, so the new route continues forward (like a real navigation app)
           const facing = (headingAt(line, driven, length) + 360) % 360;
-          const { route: next } = await api.reroute(points, facing);
+          // Wait for the route AND a short pause: an instant swap is easy to miss and feels like a glitch
+          const [{ route: next }] = await Promise.all([api.reroute(points, facing), wait(REROUTE_PAUSE_MS)]);
           if (stale()) return;
           onDetour = false;
           switchLine(next.polyline);
@@ -251,13 +289,17 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
           tracker.setRoute(next.polyline);
           setRoute(next.polyline);
           reroutes++;
-          add({ text: `New route: ${Math.round(next.durationSeconds / 60)} min, ${(next.distanceMeters / 1000).toFixed(1)} km`, tone: 'ok' });
+          approachSaid = -1; // stop indexes restart on the new route
+          const minutes = Math.max(1, Math.round(next.durationSeconds / 60));
+          add({ text: `New route: ${minutes} min, ${(next.distanceMeters / 1000).toFixed(1)} km`, tone: 'ok' });
+          announce(`New route found. ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} to ${nextName()}.`);
         } catch (err) {
           if (stale()) return;
           add({ text: `Reroute failed: ${err instanceof ApiError ? err.message : 'network error'}`, tone: 'warn' });
           stop(false);
         } finally {
           busy = false;
+          if (!stale()) setRerouting(false);
         }
         return;
       }
@@ -265,6 +307,7 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
       // 6. Arrived (only at the end of the route, not at the end of the wrong-turn detour)
       if (!onDetour && driven >= length) {
         add({ text: `Arrived at ${plan.destination.name}`, tone: 'ok' });
+        announce(`You have arrived at ${plan.destination.name}.`);
         if (timer.current !== null) window.clearInterval(timer.current);
         timer.current = null;
         setRunning(false);
@@ -295,6 +338,10 @@ export function useSimulatedDrive(plan: BuiltPlan | null) {
     pausedAt,
     visited,
     arrival,
+    rerouting,
+    voice,
+    voiceSupported,
+    toggleVoice,
     dismissArrival: () => setArrival(null),
     start,
     stop: () => stop(),

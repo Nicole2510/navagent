@@ -36,7 +36,11 @@ const ManualRequest = z.strictObject({
 const EditRequest = z.strictObject({
   planId: z.string().min(1).max(100),
   stops: z
-    .array(z.strictObject({ category: z.enum(CATEGORIES), priority: z.enum(['must', 'prefer']) }))
+    .array(z.strictObject({
+      category: z.enum(CATEGORIES),
+      priority: z.enum(['must', 'prefer']),
+      placeId: z.string().min(1).max(200).nullable().optional(), // a specific place; null = let the solver choose
+    }))
     .max(4)
     .refine((s) => new Set(s.map((x) => x.category)).size === s.length, 'each stop type only once'),
   dropDeadline: z.boolean().optional(), // true when the user accepts arriving late
@@ -159,6 +163,9 @@ export function planRoutes(deps: AppDeps): Router {
       const r = await editPlan(base, body.stops, body.dropDeadline ?? false, session, provider, deps.now());
       if (r.kind === 'no_places') {
         throw new HttpError(422, 'no_places', `No verified ${STOP_LABELS[r.category].toLowerCase()} places were found along this route.`);
+      }
+      if (r.kind === 'not_an_option') {
+        throw new HttpError(400, 'invalid_request', `That place isn't one of the ${STOP_LABELS[r.category].toLowerCase()} options for this trip.`);
       }
       if (r.kind !== 'plan') throw new HttpError(400, 'invalid_request', 'Could not re-plan with those stops.');
       res.json({ state: 'proposal', sessionId: session.id, plan: r.plan, trace: [], promptVersion: 'edit', model: 'none', usage: { inputTokens: 0, outputTokens: 0 } });

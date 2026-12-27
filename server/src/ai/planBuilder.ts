@@ -1,7 +1,7 @@
 // Turns the model's propose_plan call into a checked, timed route. This is where the server stops trusting the AI:
 // every place must be verified, ambiguity is caught, and all times come from deterministic code.
 import { randomUUID } from 'node:crypto';
-import type { MapsProvider, Place, RouteResult } from '../maps/types.js';
+import type { Category, MapsProvider, Place, RouteResult } from '../maps/types.js';
 import { matrixPoints, solve, type Alternative, type Itinerary, type PlanProblem, type SolveResult } from '../planning/constraints.js';
 import { formatTime } from '../planning/openingHours.js';
 import { clockTimeToday } from '../planning/time.js';
@@ -28,7 +28,20 @@ export interface BuiltPlan {
   alternatives: Alternative[];
   dataSource: string;
   args: ProposePlanArgs; // kept so the plan can be modified later
+  stopOptions: StopOptions; // every verified place per stop type, so the user can pick a specific one
 }
+
+// A verified place the user can choose for a stop
+export interface StopOption {
+  placeId: string;
+  name: string;
+  address: string;
+}
+
+export type StopOptions = Partial<Record<Category, StopOption[]>>;
+
+// Place ids per stop type: all the verified candidates, even when the user has pinned one of them
+export type CandidateIds = Partial<Record<Category, string[]>>;
 
 export type PlanOutcome =
   | { kind: 'error'; messageForModel: string }
@@ -95,17 +108,31 @@ export function etaRange(itinerary: Itinerary, trafficAware: boolean): EtaRange 
   };
 }
 
+// The places the user can choose from for each stop: names and addresses of verified candidates only
+function stopOptions(args: ProposePlanArgs, candidates: CandidateIds, session: PlanSession): StopOptions {
+  const out: StopOptions = {};
+  for (const s of args.stops) {
+    const ids = candidates[s.category] ?? s.place_ids;
+    out[s.category] = ids
+      .map((id) => session.knownPlaces.get(id))
+      .filter((p): p is Place => Boolean(p))
+      .map((p) => ({ placeId: p.id, name: p.name, address: p.address }));
+  }
+  return out;
+}
+
 /**
  * Checks the model's proposed plan and turns it into a timed route.
  * @param args - The validated propose_plan arguments from the model.
  * @param session - The planning session (known places, user choices, start point).
  * @param provider - The maps provider for drive times and the route line.
  * @param now - The current moment (departure time).
+ * @param candidates - All verified candidates per stop type when the user pinned a place; defaults to the stops' place_ids.
  * @returns An error for the model to fix, a clarification to ask the user, or the finished plan. Throws ProviderError once retries run out.
  */
-export async function buildPlan(args: ProposePlanArgs, session: PlanSession, provider: MapsProvider, now: Date): Promise<PlanOutcome> {
+export async function buildPlan(args: ProposePlanArgs, session: PlanSession, provider: MapsProvider, now: Date, candidates: CandidateIds = {}): Promise<PlanOutcome> {
   // 1. Anti-hallucination: every place must have come from a tool in this session
-  const usedIds = [args.destination_place_id, ...args.stops.flatMap((s) => s.place_ids)];
+  const usedIds = [args.destination_place_id, ...args.stops.flatMap((s) => s.place_ids), ...Object.values(candidates).flat()];
   const unknown = [...new Set(usedIds.filter((id) => !session.knownPlaces.has(id)))];
   if (unknown.length > 0) {
     return { kind: 'error', messageForModel: `Unknown place_id(s): ${unknown.join(', ')}. Only use place_ids returned by geocode_place or search_nearby_places.` };
@@ -168,6 +195,7 @@ export async function buildPlan(args: ProposePlanArgs, session: PlanSession, pro
     alternatives: result.alternatives,
     dataSource: provider.label,
     args,
+    stopOptions: stopOptions(args, candidates, session),
   };
   session.plans.set(plan.id, plan);
   return { kind: 'plan', plan };
