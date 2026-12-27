@@ -26,12 +26,15 @@ Built for the Hariat Associate AI Engineer technical assessment.
   - the solver explains why, with the numbers;
   - it offers alternatives, such as skipping an optional stop or dropping the deadline.
 - **Edit stops without the AI.** Add or remove a stop, or switch it between required and optional. The deterministic solver re-plans.
+- **Undo.** Step back through your changes, including your answer to the agent's question ("Which mall?"): the server rewinds the AI conversation to that question, so you can pick a different answer.
+- **Choose a specific place.** Name it ("stop at the Irving"), and the agent asks which one if there are several; or press **Change** on a stop to pick another verified option. The server only accepts places from that stop's own verified list.
 - **Live adaptation (simulated drive).**
   - A fake GPS drives the route, including one noisy reading and one wrong turn.
   - The off-route tracker filters out inaccurate readings and needs confirmation before acting.
-  - It then reroutes in the direction of travel.
+  - It then pauses ("Rerouting…") and reroutes in the direction of travel.
+  - Spoken announcements ("Approaching Circle K", "Off route. Rerouting.", "You have arrived") use the browser's on-device voice, so nothing is sent anywhere. 🔊/🔇 toggle.
 - **Confirmation before saving.** The AI cannot save a trip. Only the user's Save button can. Saves are idempotent, so a retry never creates a duplicate.
-- **Trip history.** Postgres storage, with delete-one and clear-all, and automatic retention (30 days).
+- **Trip history.** Postgres storage, with delete-one and clear-all, and automatic retention (30 days). **Plan again** re-plans a saved request from where you are now, with fresh times.
 - **Failure handling.**
   - A failed map call is retried automatically.
   - A model timeout (10 s) or a missing AI falls back to manual planning, keeping the user's text.
@@ -53,7 +56,7 @@ npm run dev                 # server on :3001, web on :5173
 Open http://localhost:5173.
 - Without an OpenAI key, the app runs in manual (no-AI) mode.
 - With `MAPS_PROVIDER=mock`, it uses simulated St. John's data and needs no network.
-- With `DEMO_MODE=true`, a "Demo scenario" menu appears for simulating outages: map search fails once, maps down, AI timeout, simulated data.
+- With `DEMO_MODE=true`, a "Demo scenario" menu appears for testing failures: map search fails once, maps down, AI timeout, simulated data. The map failures run on real map data: a wrapper around the real provider makes one call fail, so the retry and fallback show on real places and roads.
 
 ### Tests
 
@@ -61,7 +64,7 @@ Open http://localhost:5173.
 npm test
 ```
 
-There are 95 automated tests (Vitest + Supertest) covering:
+There are 107 automated tests (Vitest + Supertest) covering:
 - the constraint solver, time and opening-hours math, and the off-route tracker;
 - tool validation and retries, and the orchestrator (with a scripted model, so the tests need no API key);
 - the REST API, including idempotent saves and per-user isolation;

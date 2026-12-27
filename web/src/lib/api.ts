@@ -55,7 +55,8 @@ export interface PlanRequest {
 export const api = {
   config: () => call<AppConfig>('GET', '/config'),
   plan: (body: PlanRequest) => call<PlanResponse>('POST', '/plan', body),
-  reply: (sessionId: string, body: { choicePlaceId?: string; text?: string }) =>
+  // checkpointId: the question being answered, so an earlier question can be answered again after Undo
+  reply: (sessionId: string, body: { choicePlaceId?: string; text?: string; checkpointId?: string }) =>
     call<PlanResponse>('POST', `/plan/${sessionId}/reply`, body),
   searchInSession: (sessionId: string, q: string) =>
     call<{ places: PlaceCard[] }>('GET', `/plan/${sessionId}/places?q=${encodeURIComponent(q)}`),

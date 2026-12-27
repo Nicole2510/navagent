@@ -85,6 +85,37 @@ describe('agent loop', () => {
     if (second.state === 'proposal') expect(second.plan.destination.id).toBe('mock:mall-harbour');
   });
 
+  it('going back to a question: re-answering rewinds the conversation and plans to the new choice', async () => {
+    const session = newSession();
+    const model = new ScriptedModel([
+      [{ name: 'geocode_place', args: { query: 'the mall' } }],
+      [propose('mock:mall-kenmount', false, null)], // a guess: the guard asks instead
+      [propose('mock:mall-harbour', false, null)], // first answer: Harbourside
+      [propose('mock:mall-kenmount', false, null)], // after going back: Kenmount
+    ]);
+    const question = await startPlanning(session, 'Take me to the mall', deps(model));
+    expect(question.state).toBe('clarify');
+    const checkpointId = question.state === 'clarify' ? question.checkpointId : undefined;
+    expect(checkpointId).toBeTruthy();
+
+    const first = await continuePlanning(session, { choicePlaceId: 'mock:mall-harbour' }, deps(model));
+    if (first.state === 'proposal') expect(first.plan.destination.id).toBe('mock:mall-harbour');
+
+    const again = await continuePlanning(session, { choicePlaceId: 'mock:mall-kenmount', checkpointId }, deps(model));
+    expect(again.state).toBe('proposal');
+    if (again.state === 'proposal') expect(again.plan.destination.id).toBe('mock:mall-kenmount');
+    // The first answer is gone from the conversation: the model only ever saw one answer to the question
+    const answers = session.messages.filter((m: any) => m.role === 'tool' && String(m.content).includes('user_chose'));
+    expect(answers).toHaveLength(1);
+    expect(session.userChoices.has('mock:mall-harbour')).toBe(false);
+  });
+
+  it('a checkpoint from another session is refused', async () => {
+    const model = new ScriptedModel([]);
+    await expect(continuePlanning(newSession(), { choicePlaceId: 'mock:mall-kenmount', checkpointId: crypto.randomUUID() }, deps(model)))
+      .rejects.toThrow('no longer available');
+  });
+
   it('model timeout -> fallback that keeps the user\'s text', async () => {
     const r = await startPlanning(newSession(), request, deps(new SimulatedTimeoutModel(0)));
     expect(r.state).toBe('fallback');

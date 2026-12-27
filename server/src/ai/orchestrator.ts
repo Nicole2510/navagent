@@ -1,8 +1,10 @@
 // Capability A: the agent loop. The model proposes tool calls; the server validates and runs them,
 // feeds results back, and repeats until the model asks a question or proposes a plan.
+import { randomUUID } from 'node:crypto';
 import { ProviderError, type LatLng, type MapsProvider, type Place } from '../maps/types.js';
 import { haversineMeters } from '../../../shared/geo.js';
-import { ModelError, type ChatModel } from './modelAdapter.js';
+import { ModelError, MODEL_TIMEOUT_MS, type ChatModel } from './modelAdapter.js';
+import { aliasForModel, realFromModel } from './placeAliases.js';
 import { buildPlan, summarizeForModel, type BuiltPlan } from './planBuilder.js';
 import { buildSystemPrompt, PLANNER_PROMPT_VERSION } from './prompts/planner.v1.js';
 import type { PlanSession } from './session.js';
@@ -11,6 +13,7 @@ import { openAITools, parseToolCall, placeForModel, runQueryTool } from './tools
 export const MAX_STEPS = 8; // model calls per request
 export const TOTAL_BUDGET_MS = 25_000; // whole request; each model call also has its own 10 s timeout
 export const MAX_INVALID_CALLS = 3; // bad tool calls tolerated before giving up
+const MIN_CALL_MS = 1_500; // with less budget left than this, a model call can't usefully finish
 
 export type FallbackReason =
   | 'model_timeout' | 'model_unavailable' | 'model_invalid_output'
@@ -60,7 +63,7 @@ interface ResponseBase {
 }
 
 export type PlanResponse = ResponseBase & (
-  | { state: 'clarify'; question: string; options: PlaceCard[] }
+  | { state: 'clarify'; question: string; options: PlaceCard[]; checkpointId?: string } // checkpointId: lets the user re-answer later
   | { state: 'proposal'; plan: BuiltPlan }
   | { state: 'fallback'; reason: FallbackReason; message: string; preservedText: string }
 );
@@ -96,9 +99,11 @@ export async function startPlanning(session: PlanSession, text: string, deps: Pl
  */
 export async function continuePlanning(
   session: PlanSession,
-  reply: { choicePlaceId?: string; text?: string },
+  reply: { choicePlaceId?: string; text?: string; checkpointId?: string },
   deps: PlannerDeps,
 ): Promise<PlanResponse> {
+  // Re-answering an earlier question: rewind the conversation to the moment it was asked
+  if (reply.checkpointId && !restoreCheckpoint(session, reply.checkpointId)) throw new CheckpointExpiredError();
   let answer: unknown;
   if (reply.choicePlaceId) {
     const place = session.knownPlaces.get(reply.choicePlaceId);
@@ -112,7 +117,7 @@ export async function continuePlanning(
   }
   if (session.pendingToolCallId) {
     // The answer becomes the reply to the model's own clarification call, so the loop resumes where it paused
-    session.messages.push({ role: 'tool', tool_call_id: session.pendingToolCallId, content: JSON.stringify(answer) });
+    session.messages.push({ role: 'tool', tool_call_id: session.pendingToolCallId, content: aliasForModel(session, JSON.stringify(answer)) });
     session.pendingToolCallId = null;
   } else {
     session.messages.push({ role: 'user', content: reply.text ?? '' });
@@ -135,21 +140,26 @@ async function runLoop(session: PlanSession, deps: PlannerDeps, preservedText: s
 
   const base = (): ResponseBase => ({ sessionId: session.id, trace, promptVersion: PLANNER_PROMPT_VERSION, model: deps.model.name, usage });
   const fallback = (reason: FallbackReason): PlanResponse => ({ ...base(), state: 'fallback', reason, message: FALLBACK_MESSAGES[reason], preservedText });
-  // Every tool call must get a reply, or OpenAI rejects the next request
+  // Every tool call must get a reply, or OpenAI rejects the next request. Place ids become short aliases on the way out
   const reply = (toolCallId: string, content: unknown) =>
-    session.messages.push({ role: 'tool', tool_call_id: toolCallId, content: typeof content === 'string' ? content : JSON.stringify(content) });
+    session.messages.push({ role: 'tool', tool_call_id: toolCallId, content: aliasForModel(session, typeof content === 'string' ? content : JSON.stringify(content)) });
 
   for (let step = 1; step <= MAX_STEPS; step++) {
-    if (Date.now() - started > TOTAL_BUDGET_MS) return fallback('time_budget_exceeded');
+    // A model call may only use the time left in the request's budget, so the whole request can't run over it
+    const remaining = TOTAL_BUDGET_MS - (Date.now() - started);
+    if (remaining < MIN_CALL_MS) return fallback('time_budget_exceeded');
+    const timeoutMs = Math.min(MODEL_TIMEOUT_MS, remaining);
 
     // 1. Ask the model what to do next
     const t0 = Date.now();
     let turn;
     try {
-      turn = await deps.model.complete({ messages: session.messages, tools: openAITools() });
+      turn = await deps.model.complete({ messages: session.messages, tools: openAITools(), timeoutMs });
     } catch (e) {
       if (!(e instanceof ModelError)) throw e;
       trace.push({ step, kind: 'model', name: deps.model.name, ok: false, detail: e.message, latencyMs: Date.now() - t0 });
+      // A timeout cut short by the budget is the budget's fault, not a slow model
+      if (e.code === 'model_timeout' && timeoutMs < MODEL_TIMEOUT_MS) return fallback('time_budget_exceeded');
       return fallback(e.code === 'model_timeout' ? 'model_timeout' : e.code === 'model_bad_output' ? 'model_invalid_output' : 'model_unavailable');
     }
     usage.inputTokens += turn.usage.inputTokens;
@@ -176,7 +186,7 @@ async function runLoop(session: PlanSession, deps: PlannerDeps, preservedText: s
         continue;
       }
       const t1 = Date.now();
-      const parsed = parseToolCall(call.name, call.argumentsJson);
+      const parsed = parseToolCall(call.name, realFromModel(session, call.argumentsJson)); // aliases back to real ids
 
       if (!parsed.ok) {
         // Not on the allow-list or bad arguments: tell the model so it can fix it
@@ -246,10 +256,60 @@ async function runLoop(session: PlanSession, deps: PlannerDeps, preservedText: s
       }
     }
 
-    if (outcome) return outcome;
+    // A question gets a checkpoint, so the user can come back and pick a different answer
+    if (outcome) return outcome.state === 'clarify' ? { ...outcome, checkpointId: saveCheckpoint(session) } : outcome;
     if (invalidCalls > MAX_INVALID_CALLS) return fallback('model_invalid_output');
   }
   return fallback('too_many_steps');
+}
+
+// Thrown when a re-answer names a checkpoint this session doesn't have (the route answers 409)
+export class CheckpointExpiredError extends Error {
+  constructor() {
+    super('That question is no longer available. Plan the trip again.');
+  }
+}
+
+// The state of a session at the moment the agent asked a question
+interface Checkpoint {
+  messages: number; // conversation length then; later messages are dropped on rewind
+  pendingToolCallId: string | null;
+  userChoices: Set<string>;
+  userTexts: number;
+  geocodeHistory: number;
+}
+
+const checkpoints = new WeakMap<PlanSession, Map<string, Checkpoint>>();
+
+// Records where the conversation is now and returns an id for it
+function saveCheckpoint(session: PlanSession): string {
+  const id = randomUUID();
+  const map = checkpoints.get(session) ?? new Map<string, Checkpoint>();
+  map.set(id, {
+    messages: session.messages.length,
+    pendingToolCallId: session.pendingToolCallId,
+    userChoices: new Set(session.userChoices),
+    userTexts: session.userTexts.length,
+    geocodeHistory: session.geocodeHistory.length,
+  });
+  checkpoints.set(session, map);
+  return id;
+}
+
+/**
+ * Rewinds a session to a checkpoint: the answer given then, and everything after it, is forgotten.
+ * Known places and computed plans are kept; they only ever grow and stay verified.
+ * @returns False if the checkpoint doesn't belong to this session.
+ */
+function restoreCheckpoint(session: PlanSession, id: string): boolean {
+  const c = checkpoints.get(session)?.get(id);
+  if (!c) return false;
+  session.messages.length = c.messages;
+  session.pendingToolCallId = c.pendingToolCallId;
+  session.userChoices = new Set(c.userChoices);
+  session.userTexts.length = c.userTexts;
+  session.geocodeHistory.length = c.geocodeHistory;
+  return true;
 }
 
 // Builds the UI card for one place

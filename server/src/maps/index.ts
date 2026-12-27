@@ -1,3 +1,4 @@
+import { FaultInjectingProvider } from './faultInjection.js';
 import { MockProvider } from './mockProvider.js';
 import { OsmProvider } from './osmProvider.js';
 import type { MapsProvider } from './types.js';
@@ -10,13 +11,22 @@ export function demoModeEnabled() {
   return process.env.DEMO_MODE === 'true';
 }
 
-/** Picks the provider for one request. A new instance per request keeps simulations isolated. */
+// The provider set in .env: real OpenStreetMap, or the offline mock
+function configuredProvider(): MapsProvider {
+  return process.env.MAPS_PROVIDER === 'mock' ? new MockProvider() : new OsmProvider();
+}
+
+/**
+ * Picks the provider for one request. A new instance per request keeps simulations isolated.
+ * Failure demos wrap the configured (real) provider, so they show real places and roads; only the prompt-injection
+ * demo uses the sample data, because it needs a planted place.
+ */
 export function createProvider(simulation: Simulation = 'none'): MapsProvider {
   const sim = demoModeEnabled() ? simulation : 'none';
-  if (sim === 'tool_fail_once') return new MockProvider({ failSearchTimes: 1 });
-  if (sim === 'maps_down') return new MockProvider({ down: true });
+  if (sim === 'tool_fail_once') return new FaultInjectingProvider(configuredProvider(), { failSearchTimes: 1 });
+  if (sim === 'maps_down') return new FaultInjectingProvider(configuredProvider(), { down: true });
   if (sim === 'mock_data') return new MockProvider();
-  return process.env.MAPS_PROVIDER === 'mock' ? new MockProvider() : new OsmProvider();
+  return configuredProvider();
 }
 
 export * from './types.js';

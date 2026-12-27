@@ -21,7 +21,8 @@ export interface ModelTurn {
 
 export interface ChatModel {
   readonly name: string;
-  complete(req: { messages: unknown[]; tools: unknown[] }): Promise<ModelTurn>;
+  // timeoutMs: this call's limit (at most MODEL_TIMEOUT_MS; less when the request's total budget is nearly used up)
+  complete(req: { messages: unknown[]; tools: unknown[]; timeoutMs?: number }): Promise<ModelTurn>;
 }
 
 export type ModelErrorCode = 'model_timeout' | 'model_unavailable' | 'model_bad_output';
@@ -79,11 +80,12 @@ export class OpenAIChatModel implements ChatModel {
 
   /**
    * Sends the conversation to OpenAI and returns the tool calls the model asks for.
-   * @param req - The conversation so far and the allowed tools (strict schemas).
+   * @param req - The conversation so far, the allowed tools (strict schemas) and this call's time limit.
    * @returns The requested tool calls, token usage and latency. Throws ModelError on timeout or failure.
    */
-  async complete(req: { messages: unknown[]; tools: unknown[] }): Promise<ModelTurn> {
+  async complete(req: { messages: unknown[]; tools: unknown[]; timeoutMs?: number }): Promise<ModelTurn> {
     const started = Date.now();
+    const timeoutMs = req.timeoutMs ?? MODEL_TIMEOUT_MS;
     let res: OpenAI.Chat.Completions.ChatCompletion;
     try {
       res = await this.client.chat.completions.create(
@@ -95,12 +97,12 @@ export class OpenAIChatModel implements ChatModel {
           parallel_tool_calls: true, // e.g. search fuel and coffee in one turn
           temperature: 0, // same request -> (nearly) same plan
         },
-        { signal: AbortSignal.timeout(MODEL_TIMEOUT_MS) },
+        { signal: AbortSignal.timeout(timeoutMs), timeout: timeoutMs },
       );
     } catch (e) {
       const err = e as Error;
       if (e instanceof OpenAI.APIConnectionTimeoutError || e instanceof OpenAI.APIUserAbortError || err.name === 'TimeoutError' || err.name === 'AbortError') {
-        throw new ModelError(`The AI did not respond within ${MODEL_TIMEOUT_MS / 1000} seconds`, 'model_timeout');
+        throw new ModelError(`The AI did not respond within ${Math.round(timeoutMs / 100) / 10} seconds`, 'model_timeout');
       }
       throw new ModelError(`AI request failed: ${err.message}`, 'model_unavailable');
     }

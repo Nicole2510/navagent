@@ -10,6 +10,7 @@ Location is sensitive. It reveals home, work and routines. NavAgent's design aim
 | **OpenAI (the model)** | **Never.** It gets a start *label* such as "Current location" or "Dropped pin" | The model doesn't need coordinates; tools resolve places server-side. Tool results sent back to the model are stripped of coordinates (tested) |
 | OSRM / Nominatim (OpenStreetMap) | Coordinates of the start, stops and destination, for routing | Unavoidable for routing. Requests carry a generic User-Agent, with no user id or personal details |
 | PostgreSQL | **No start coordinates.** A saved trip stores the origin *label*, the request text, the stops (public places) and the times | History is useful without knowing where the user lives (tested: "never stores the user's starting coordinates") |
+| Spoken announcements | No | The browser's on-device voice is used; online voices (which send text to Google/Microsoft) are skipped |
 | Server logs | No | One line per request: method, path, status, time. Never bodies or query strings |
 | `eval_events` (metrics) | No | Tool name, success, latency and tokens only. No user id, no coordinates |
 
@@ -33,6 +34,7 @@ Location is sensitive. It reveals home, work and routines. NavAgent's design aim
 |---|---|---|
 | **Prompt injection** via place descriptions ("ignore your rules…") | Descriptions are passed as `untrusted_description`, and the prompt says they are data. The model has no tool that sends data anywhere, can't see coordinates, and can't save | Tests: injection fixture, no coordinates to the model, save blocked |
 | **Hallucinated places or times** | The model can only reference `place_id`s that tools returned in this session. All times and distances come from OSRM + solver code | Test: made-up place_id rejected |
+| **Browser picking a place it shouldn't** ("Change" a stop) | The server only accepts a place from that stop's own verified list; anything else is a 400 | Test: made-up id and wrong-category id rejected |
 | **Model calling unexpected tools** | Allow-list of tools; strict JSON schemas; zod re-validation; repeated abuse ends in a fallback | Test: `run_sql` rejected |
 | **Runaway agent loop / cost** | Max 8 model calls per request, max 2 retries per tool, 10 s timeout per model call, 20 plans per user per minute | Tests: retries, timeout, 429 |
 | **Seeing another user's data** | Every session and trip query is scoped to the user id; another user's id gets 404 (not 403), so existence isn't revealed | Test: cross-user save/see/delete |

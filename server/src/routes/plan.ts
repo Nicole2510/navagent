@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { buildPlan } from '../ai/planBuilder.js';
-import { card, continuePlanning, startPlanning, type PlanResponse } from '../ai/orchestrator.js';
+import { card, CheckpointExpiredError, continuePlanning, startPlanning, type PlanResponse } from '../ai/orchestrator.js';
 import { createSession, getSession, rememberPlaces, type PlanSession } from '../ai/session.js';
 import { withRetry } from '../ai/tools.js';
 import { ProviderError, SIMULATIONS } from '../maps/index.js';
@@ -23,7 +23,11 @@ const PlanRequest = z.strictObject({
 });
 
 const ReplyRequest = z
-  .strictObject({ choicePlaceId: z.string().min(1).max(200).optional(), text: z.string().trim().min(1).max(500).optional() })
+  .strictObject({
+    choicePlaceId: z.string().min(1).max(200).optional(),
+    text: z.string().trim().min(1).max(500).optional(),
+    checkpointId: z.string().uuid().optional(), // re-answering an earlier question: rewind to when it was asked
+  })
   .refine((r) => Boolean(r.choicePlaceId) !== Boolean(r.text), 'send exactly one of choicePlaceId or text');
 
 const PlaceQuery = z.object({ q: z.string().trim().min(2).max(120) });
@@ -101,7 +105,13 @@ export function planRoutes(deps: AppDeps): Router {
     if (body.choicePlaceId && !session.knownPlaces.has(body.choicePlaceId)) {
       throw new HttpError(400, 'invalid_request', 'That place was not one of the options.');
     }
-    const result = await continuePlanning(session, body, plannerDeps(session));
+    let result: PlanResponse;
+    try {
+      result = await continuePlanning(session, body, plannerDeps(session));
+    } catch (e) {
+      if (e instanceof CheckpointExpiredError) throw new HttpError(409, 'checkpoint_expired', e.message);
+      throw e;
+    }
     record(result);
     res.json(result);
   });

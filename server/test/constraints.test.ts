@@ -76,6 +76,14 @@ describe('constraint planner', () => {
     expect(r.alternatives.some((a) => a.label.startsWith('Go straight'))).toBe(true);
   });
 
+  it('says when a compared option was closed, so a shorter detour never looks skipped for no reason', async () => {
+    // Harbour Grind is closed at 3:15 PM; Quiet Cup is open.
+    const coffee = { ...stop('Coffee', 'coffee', 'must', 10), candidates: [place('coffee-quietcup'), place('coffee-grind')] };
+    const r = await run(problem({ stops: [coffee] }));
+    expect(r.best!.stops[0].place.name).toBe(place('coffee-quietcup').name);
+    expect(r.explanation.join(' ')).toMatch(/Harbour Grind.* \+\d+ min, closed then/);
+  });
+
   it('respects the maximum detour limit', async () => {
     const r = await run(problem({ maxDetourMinutes: 3, stops: [stop('Fuel', 'fuel', 'must', 5)] }));
     expect(r.best!.stops[0].detourMinutes).toBeLessThanOrEqual(3);

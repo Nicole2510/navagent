@@ -292,9 +292,15 @@ export function solve(problem: PlanProblem, matrix: number[][], ids: string[]): 
       const fs = all.find((f) => f.stop.key === s.key)!;
       const p = i === 0 ? O : at(it.stops[i - 1].place);
       const n = i === it.stops.length - 1 ? D : at(it.stops[i + 1].place);
+      const leaveAt = i === 0 ? problem.departAt : it.stops[i - 1].departAt;
       const others = fs.cands
         .filter((c) => c.id !== s.place.id)
-        .map((c) => `${c.name} +${Math.max(0, Math.round((sec(p, at(c)) + sec(at(c), n) - sec(p, n)) / 60))} min`)
+        .map((c) => {
+          const detour = Math.max(0, Math.round((sec(p, at(c)) + sec(at(c), n) - sec(p, n)) / 60));
+          const arrive = new Date(leaveAt.getTime() + sec(p, at(c)) * 1000);
+          const closed = openStatusAt(c.openingHours, arrive, tz) === 'closed';
+          return `${c.name} +${detour} min${closed ? ', closed then' : ''}`;
+        })
         .slice(0, 2);
       let line = `${s.label}: ${s.place.name} adds ${s.detourMinutes} min`;
       if (others.length) line += ` (vs. ${others.join(', ')})`;

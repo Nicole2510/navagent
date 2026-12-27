@@ -112,7 +112,7 @@ interface ResponseBase {
 }
 
 export type PlanResponse = ResponseBase & (
-  | { state: 'clarify'; question: string; options: PlaceCard[] }
+  | { state: 'clarify'; question: string; options: PlaceCard[]; checkpointId?: string }
   | { state: 'proposal'; plan: BuiltPlan }
   | { state: 'fallback'; reason: string; message: string; preservedText: string }
 );

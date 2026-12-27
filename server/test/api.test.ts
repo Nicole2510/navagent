@@ -332,6 +332,14 @@ describe('Editing stops (no AI)', () => {
     }
   });
 
+  it('re-answering with a checkpoint this session never had answers 409', async () => {
+    const { a, sessionId } = await planWithStops();
+    const res = await request(a).post(`/api/plan/${sessionId}/reply`).set('X-User-Id', USER)
+      .send({ text: 'the other one', checkpointId: '00000000-0000-4000-8000-000000000000' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('checkpoint_expired');
+  });
+
   it('rejects duplicate stop types (400) and plans that are not in this session (404)', async () => {
     const { a, sessionId, plan } = await planWithStops();
     const dup = await request(a).post(`/api/plan/${sessionId}/edit`).set('X-User-Id', USER)

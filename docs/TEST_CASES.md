@@ -4,7 +4,7 @@ There are two kinds of test:
 
 - **Automated** cases run with `npm test`.
   - They use Vitest + Supertest, with the mock maps provider and a scripted model, so they need no API key or network and give the same result every time.
-  - Results are from the run on **Dec 23, 2026: 95 / 95 passed**.
+  - Results are from the run on **Dec 26, 2026: 107 / 107 passed**.
 - **Manual** cases are checked in the browser against the real OpenAI model and OpenStreetMap.
 
 The **Test** column names the automated test that proves each case (file › test name).
@@ -48,6 +48,14 @@ The **Test** column names the automated test that proves each case (file › tes
 | 23 | Invalid input | Malformed JSON, bad body | 400 with details | 400 | ✅ Pass | api › rejects an invalid body; rejects malformed JSON |
 | 24 | Abuse | Too many plan requests | 429 after the per-user limit (20/min) | 429 | ✅ Pass | api › rate-limits planning per user |
 | 25 | Edit stops without the AI | Remove coffee, add ATM, make gas optional | Re-planned by the solver from verified places; deadline kept | As expected | ✅ Pass | api › Editing stops (no AI) |
+| 26 | Pick a specific place for a stop | Choose the other fuel station; then edit another stop; then "Best fit" | The pick is used and kept on later edits; "Best fit" hands the choice back to the solver | As expected | ✅ Pass | api › lets the user pick a specific place for a stop |
+| 27 | Picked place not a verified option | A made-up id, or a café's id sent as a fuel stop | 400, never planned | 400 | ✅ Pass | api › refuses a picked place that is not one of that stop's verified options |
+| 28 | Short place ids for the model | A model that only sees what the server sends plans a trip | The model sees only `P1`, `P2`…; the plan uses the real places | No real id reached the model; real places in the plan | ✅ Pass | placeAliases › the model only ever sees aliases |
+| 29 | Request time budget | Each model call takes 20 s of a 25 s budget | 2nd call only gets the time left; request ends with `time_budget_exceeded`, not over budget | As expected | ✅ Pass | placeAliases › a model call only gets the time left in the budget |
+| 30 | Go back and change an answer | "The mall" → pick Harbourside → Undo → pick Kenmount | The conversation rewinds to the question; the plan goes to Kenmount; the model only ever sees one answer | As expected (also verified live: Avalon Mall → The Mall) | ✅ Pass | orchestrator › going back to a question |
+| 31 | Unknown checkpoint | Re-answer with a checkpoint from another session | Refused (409), nothing rewound | 409 | ✅ Pass | orchestrator › a checkpoint from another session is refused; api › re-answering … answers 409 |
+| 32 | Failure demos on real map data | Demo scenarios "map search fails once" and "maps down" | The wrapper fails only what it is told to; everything else passes through to the real provider; an outage never reaches it | As expected | ✅ Pass | faultInjection › fails the first search once; an outage fails every call; failure scenarios wrap the real provider |
+| 33 | Explaining a skipped option | A nearer coffee shop is closed when you'd arrive | The explanation lists it as "closed then", so the choice makes sense | As expected | ✅ Pass | constraints › says when a compared option was closed |
 
 ## Manual checks in the browser (real OpenAI + OpenStreetMap)
 

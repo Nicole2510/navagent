@@ -55,7 +55,7 @@ Example: *"Take me to Avalon Mall and stop for gas"* (a real measured run):
 | 4 | Server | Finds fuel stations along the way | 130 ms |
 | 5 | Model | Calls `propose_plan` with the destination, a list of fuel candidates and deadline "none" | 2216 ms |
 | 6 | Server | The solver tries every candidate and order with OSRM travel times and picks the fastest valid plan | 585 ms |
-| — | Total | `proposal`, with stops, route line, ETA range and the reasons | **5.5 s** |
+| — | Total | `proposal`, with stops, route line, ETA range and the reasons | **5.5 s** (4.0 s after the speed fix below) |
 
 The browser then shows the plan. **Nothing is saved** until the user presses Save.
 
@@ -91,7 +91,7 @@ The browser then shows the plan. **Nothing is saved** until the user presses Sav
 6. **Bounded loop.**
    - At most 8 model calls per request.
    - At most 2 retries per failed tool, with backoff.
-   - A 10 s timeout per model call.
+   - A 10 s timeout per model call, and a 25 s budget for the whole request that no call can run past.
 7. **Fallbacks.**
    - Model timeout, error or invalid output → manual planning, which keeps the user's text.
    - Maps down → a clear "maps unavailable" message with Try again. No route is ever invented.
@@ -151,23 +151,33 @@ PostgreSQL 16. Schema in [server/src/db/schema.sql](../server/src/db/schema.sql)
 
 ## Latency and cost (measured)
 
-Real runs on Dec 23, 2026, using gpt-4.1-mini and live OpenStreetMap, starting from a sample St. John's point:
+Real runs using gpt-4.1-mini and live OpenStreetMap, starting from a sample St. John's point. "Before" is Dec 23; "after" is Dec 26, after the speed fix below.
 
-| Request | Result | Model calls | Tokens (in / out) | Total time |
+| Request | Result | Model calls | Output tokens (before → after) | Total time (before → after) |
 |---|---|---|---|---|
-| "Take me to Avalon Mall and stop for gas" | proposal | 3 | 4,722 / 184 | 5.5 s |
-| "Take me to the mall" | clarify | 2 | 2,921 / 60 | 2.3 s |
-| "Avalon Mall, gas + pharmacy + coffee, in 15 minutes" | infeasible + alternatives | 3 | 5,673 / 419 | 10.9 s |
+| "Take me to Avalon Mall and stop for gas" | proposal | 3 | 184 → 146 | 5.1–5.5 s → **4.0 s** |
+| "Take me to the mall" | clarify | 2 | 60 | 2.3 s |
+| "Avalon Mall, gas + pharmacy + coffee, in 15 minutes" | infeasible + alternatives | 3 | 419 → 314 | 10.9–12.7 s → **7.3–8.7 s** |
 
-- **Model time dominates.** Each call takes 0.9–4.7 s; map calls take 0.05–1.2 s.
+- **Model time dominates.** Each model call takes 0.8–2.4 s after the fix. The three stop searches take about 2.3 s together because they are queued 1.1 s apart: Nominatim's usage policy allows at most 1 request per second, so they are deliberately *not* run in parallel.
 - **Cost:** about **$0.002–0.003 per request** at gpt-4.1-mini's list price at the time of writing ($0.40 / 1M input tokens, $1.60 / 1M output tokens). Most tokens are the prompt and tool schemas, resent on each call.
 - **Rate limits:** 20 planning requests per user per minute; 120 API requests per user per minute.
 
+### The speed fix: measured, then fixed
+
+I measured the trace first. The slowest step was the model's final call (3.1 s), which writes the whole plan, including every candidate place id. OSM ids like `osm:node/1234567890` cost about 9 tokens each, and output tokens are the slowest part of a model call. Two changes:
+
+1. **Short place ids for the model** ([placeAliases.ts](../server/src/ai/placeAliases.ts)). The model sees `P1`, `P2`… and the server translates them both ways at the boundary.
+   - Inside the server only real ids exist, so every guard works exactly as before. An alias the server never gave out stays unknown and is rejected by the known-place guard.
+   - Result: output tokens down 25%, the final call down to 2.0–2.4 s, and the complex request down from 10.9–12.7 s to 7.3–8.7 s. It also costs less.
+2. **A hard time budget.** The 25 s request budget used to be checked only *before* each model call, so a call starting at 24 s could run until 34 s. Each call's timeout is now whichever is smaller: 10 s, or the time left in the budget.
+
+Both changes are tested: a fake model that can only see what the server sends it plans a trip using aliases alone, and a slow fake model hits the budget.
+
 ## Known weaknesses and next steps
 
-- **Total time can exceed 10 s** for complex requests. The 10 s timeout is per model call, not per request (10.9 s measured above).
-  - Fix: stream progress to the UI; cache the prompt prefix; run the stop searches in parallel; or set a total time budget.
-- **No live traffic.** OSRM gives free-flow times, so ETAs can be optimistic at rush hour. The UI says so.
+- **Complex requests still take 7–9 s.** Next: stream each step to the UI as it happens (so the wait feels shorter), and self-host Nominatim to remove the 1-request-per-second queue.
+- **No live traffic.** OSRM gives free-flow times, so ETAs can be optimistic at rush hour. The UI says so. Adding it means a new `MapsProvider` (e.g. TomTom or Google Routes); the solver and the agent don't change.
 - **Free OSM servers** are rate-limited and sometimes slow. For production: self-host, or switch to Google/Mapbox through the `MapsProvider` interface.
 - **OSM data quirks.** "The mall" also matches a street-level shop named "The Mall". The clarify step makes this visible instead of hiding it.
 - **"In 2 hr" near midnight** wraps past midnight. Deadlines are treated as "today" only.

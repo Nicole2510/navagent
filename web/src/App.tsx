@@ -29,7 +29,7 @@ const shortSource = (label: string) => label.split(/ \(| · /)[0];
 // Readable names for the server's demo scenario IDs, with what each one shows
 const SCENARIOS: Record<string, { label: string; hint: string }> = {
   none: { label: 'Normal (live map data)', hint: 'Real OpenStreetMap places and roads.' },
-  tool_fail_once: { label: 'Map search fails once (auto-retry)', hint: 'Sample places; the first place search fails and is retried automatically.' },
+  tool_fail_once: { label: 'Map search fails once (auto-retry)', hint: 'Real map data; the first place search fails and is retried automatically.' },
   maps_down: { label: 'Map service down', hint: 'Every map call fails, so you get the manual fallback.' },
   model_timeout: { label: 'AI assistant times out', hint: 'The AI never answers within 10 s, so you get the manual fallback.' },
   mock_data: { label: 'Sample places (prompt-injection test)', hint: "Built-in sample places; one café's description contains injected instructions, which the AI must ignore." },
@@ -51,6 +51,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [response, setResponse] = useState<PlanResponse | null>(null);
+  const [history, setHistory] = useState<PlanResponse[]>([]); // earlier plans of this trip, newest last, for Undo
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [simulation, setSimulation] = useState('none');
   const [view, setView] = useState<'plan' | 'trips'>('plan');
@@ -65,11 +66,16 @@ export default function App() {
   const needsStart = !start || changingStart;
 
   // Runs one planner call (new request or follow-up) with shared loading and error handling
-  async function send(request: () => Promise<PlanResponse>) {
+  // undoable: a stop edit, a pick, or an answer to the agent's question; Undo restores the screen before it.
+  // A brand-new plan clears the history, so Undo never reaches into an earlier trip.
+  async function send(request: () => Promise<PlanResponse>, undoable = false) {
     setLoading(true);
     setError(null);
+    const before = response;
     try {
-      setResponse(await request());
+      const next = await request();
+      setHistory((h) => (undoable && before ? [...h.slice(-19), before] : []));
+      setResponse(next);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Something went wrong.');
     } finally {
@@ -98,20 +104,22 @@ export default function App() {
   // A saved trip, planned again: back to the planner with its original request, from the current start and time
   function planAgain(requestText: string) {
     drive.stop();
+    setHistory([]);
     setResponse(null);
     setText(requestText);
     setView('plan');
     planText(requestText);
   }
 
-  // Answers the agent's question with the ID of a place it offered
+  // Answers the agent's question; Undo brings the question back, and a new answer rewinds the AI to that point
   function choose(placeId: string) {
-    if (response) send(() => api.reply(response.sessionId, { choicePlaceId: placeId }));
+    if (response?.state !== 'clarify') return;
+    send(() => api.reply(response.sessionId, { choicePlaceId: placeId, checkpointId: response.checkpointId }), true);
   }
 
   // Re-plans with the user's choice of stops (stop editor or a solver alternative), without the AI
   function editStops(stops: StopChoice[], dropDeadline = false) {
-    if (response?.state === 'proposal') send(() => api.editPlan(response.sessionId, response.plan.id, stops, dropDeadline));
+    if (response?.state === 'proposal') send(() => api.editPlan(response.sessionId, response.plan.id, stops, dropDeadline), true);
   }
 
   // Swaps the place for one stop (null = let the solver pick again); the other stops keep their current choices
@@ -124,9 +132,20 @@ export default function App() {
     })));
   }
 
+  // Restores the plan from before the last change. Safe: the server keeps every plan of this trip, so editing again works
+  function undo() {
+    const previous = history.at(-1);
+    if (!previous) return;
+    drive.stop();
+    setHistory((h) => h.slice(0, -1));
+    setResponse(previous);
+    setError(null);
+  }
+
   // Clears the current result so a new trip can be planned
   function startOver() {
     drive.stop();
+    setHistory([]);
     setResponse(null);
     setError(null);
   }
@@ -179,7 +198,14 @@ export default function App() {
                 {start && <div className="small muted">From {start.label}</div>}
                 <div>“{text.trim()}”</div>
               </div>
-              <button className="btn-secondary" onClick={startOver} disabled={loading}>+ New trip</button>
+              <div className="request-actions">
+                {history.length > 0 && (
+                  <button className="btn-secondary" onClick={undo} disabled={loading || drive.running} title="Go back to the plan before your last change">
+                    ↶ Undo
+                  </button>
+                )}
+                <button className="btn-secondary" onClick={startOver} disabled={loading}>+ New trip</button>
+              </div>
             </div>
           )}
 
@@ -310,7 +336,7 @@ export default function App() {
               <p className="small">
                 Your request was kept: <em>“{response.preservedText}”</em>
               </p>
-              <p className="small muted">Routes need map data, so nothing was made up. Try again in a moment.</p>
+              <p className="small muted">Try again in a moment.</p>
               <button className="btn-primary" disabled={loading} onClick={() => planText(response.preservedText)}>
                 {loading ? 'Trying…' : 'Try again'}
               </button>
