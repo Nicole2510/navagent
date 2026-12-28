@@ -49,7 +49,10 @@ describe('agent loop', () => {
     const model = new ScriptedModel([[geocodeKenmount], [searchFuel], [propose()]]);
     const r = await startPlanning(newSession(), request, deps(model, new MockProvider({ failSearchTimes: 1 })));
     expect(r.state).toBe('proposal');
-    expect(r.trace.find((t) => t.name === 'search_nearby_places')?.attempts).toBe(2);
+    const searches = r.trace.filter((t) => t.name === 'search_nearby_places');
+    expect(searches.map((t) => t.ok)).toEqual([false, true]); // the failed attempt, then the retry
+    expect(searches[0].detail).toMatch(/retrying/);
+    expect(searches[1].attempts).toBe(2);
   });
 
   it('bad arguments ("4:30pm") go back to the model, which fixes them next turn', async () => {

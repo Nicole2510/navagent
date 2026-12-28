@@ -198,7 +198,9 @@ async function runLoop(session: PlanSession, deps: PlannerDeps, preservedText: s
 
       if (parsed.kind === 'query') {
         try {
-          const { result, attempts } = await runQueryTool(parsed.name, parsed.args, { provider: deps.provider, session });
+          const { result, attempts, failures = [] } = await runQueryTool(parsed.name, parsed.args, { provider: deps.provider, session });
+          // Each failed attempt gets its own line, so a recovery is visible, not hidden inside one step
+          for (const f of failures) trace.push({ step, kind: 'tool', name: parsed.name, ok: false, detail: `${f.message} · retrying`, latencyMs: f.latencyMs });
           trace.push({ step, kind: 'tool', name: parsed.name, ok: true, attempts, latencyMs: Date.now() - t1, detail: summarizeArgs(parsed.args) });
           reply(call.id, result);
         } catch (e) {

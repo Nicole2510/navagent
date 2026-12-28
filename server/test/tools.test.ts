@@ -69,7 +69,8 @@ describe('bounded retries', () => {
       if (++calls === 1) throw new ProviderError('timeout', true);
       return 'ok';
     }, 2, 1);
-    expect(r).toEqual({ value: 'ok', attempts: 2 });
+    expect(r).toMatchObject({ value: 'ok', attempts: 2 });
+    expect(r.failures.map((f) => f.message)).toEqual(['timeout']);
   });
 
   it('does not retry a non-retryable failure', async () => {

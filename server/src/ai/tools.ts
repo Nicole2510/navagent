@@ -100,18 +100,27 @@ export const MAX_RETRIES = 2;
  * @param fn - The call to run, e.g. a maps provider search.
  * @param retries - Extra attempts allowed after the first one.
  * @param baseDelayMs - Wait before the first retry; each later retry waits longer (250 ms, then 500 ms).
- * @returns The result and how many attempts it took. Throws the last error once retries run out.
+ * @returns The result, how many attempts it took, and each failed attempt (shown in the trace). Throws the last error once retries run out.
  */
-export async function withRetry<T>(fn: () => Promise<T>, retries = MAX_RETRIES, baseDelayMs = 250): Promise<{ value: T; attempts: number }> {
+export async function withRetry<T>(fn: () => Promise<T>, retries = MAX_RETRIES, baseDelayMs = 250): Promise<{ value: T; attempts: number; failures: RetryFailure[] }> {
+  const failures: RetryFailure[] = [];
   for (let attempt = 1; ; attempt++) {
+    const start = Date.now();
     try {
-      return { value: await fn(), attempts: attempt };
+      return { value: await fn(), attempts: attempt, failures };
     } catch (e) {
       const retryable = e instanceof ProviderError && e.retryable;
       if (!retryable || attempt > retries) throw e;
+      failures.push({ message: e.message, latencyMs: Date.now() - start });
       await new Promise((r) => setTimeout(r, baseDelayMs * attempt));
     }
   }
+}
+
+// A failed attempt that was retried
+export interface RetryFailure {
+  message: string;
+  latencyMs: number;
 }
 
 // ---- What the model is allowed to see about a place ----
@@ -148,17 +157,17 @@ export interface ToolContext {
  * @param name - Which query tool to run.
  * @param args - The validated arguments from parseToolCall.
  * @param ctx - The maps provider and the planning session (places found are remembered here).
- * @returns The data to send back to the model and how many attempts it took. Throws ProviderError once retries run out.
+ * @returns The data to send back to the model, how many attempts it took and any failed attempts. Throws ProviderError once retries run out.
  */
-export async function runQueryTool(name: ToolName, args: any, ctx: ToolContext): Promise<{ result: unknown; attempts: number }> {
+export async function runQueryTool(name: ToolName, args: any, ctx: ToolContext): Promise<{ result: unknown; attempts: number; failures?: RetryFailure[] }> {
   const { provider, session } = ctx;
   switch (name) {
     case 'geocode_place': {
       const a = args as GeocodePlaceArgs;
-      const { value, attempts } = await withRetry(() => provider.geocode(a.query, session.origin));
+      const { value, attempts, failures } = await withRetry(() => provider.geocode(a.query, session.origin));
       rememberPlaces(session, value);
       session.geocodeHistory.push({ query: a.query, ids: value.map((p) => p.id) });
-      return { result: { matches: value.map((p) => placeForModel(p, session.origin)), match_count: value.length }, attempts };
+      return { result: { matches: value.map((p) => placeForModel(p, session.origin)), match_count: value.length }, attempts, failures };
     }
     case 'search_nearby_places': {
       const a = args as SearchNearbyArgs;
@@ -173,14 +182,14 @@ export async function runQueryTool(name: ToolName, args: any, ctx: ToolContext):
         center = { lat: (session.origin.lat + dest!.location.lat) / 2, lng: (session.origin.lng + dest!.location.lng) / 2 };
         radius = Math.min(8000, haversineMeters(session.origin, dest!.location) / 2 + 1500);
       }
-      const { value, attempts } = await withRetry(() => provider.searchNearby({ category: a.category, near: center, radiusMeters: radius, limit: 10 }));
+      const { value, attempts, failures } = await withRetry(() => provider.searchNearby({ category: a.category, near: center, radiusMeters: radius, limit: 10 }));
       // Rank by straight-line detour when the destination is known, so the most on-the-way places come first.
       const ranked = dest
         ? [...value].sort((x, y) => detour(session.origin, x, dest.location) - detour(session.origin, y, dest.location))
         : value;
       const top = ranked.slice(0, 5);
       rememberPlaces(session, top);
-      return { result: { places: top.map((p) => placeForModel(p, session.origin)), count: top.length }, attempts };
+      return { result: { places: top.map((p) => placeForModel(p, session.origin)), count: top.length }, attempts, failures };
     }
     case 'estimate_stop_duration': {
       const a = args as EstimateStopDurationArgs;
