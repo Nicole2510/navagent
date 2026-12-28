@@ -4,7 +4,7 @@ There are two kinds of test:
 
 - **Automated** cases run with `npm test`.
   - They use Vitest + Supertest, with the mock maps provider and a scripted model, so they need no API key or network and give the same result every time.
-  - Results are from the run on **Dec 26, 2026: 107 / 107 passed**.
+  - Results are from the run on **Dec 27, 2026: 108 / 108 passed**.
 - **Manual** cases are checked in the browser against the real OpenAI model and OpenStreetMap.
 
 The **Test** column names the automated test that proves each case (file › test name).
@@ -56,6 +56,7 @@ The **Test** column names the automated test that proves each case (file › tes
 | 31 | Unknown checkpoint | Re-answer with a checkpoint from another session | Refused (409), nothing rewound | 409 | ✅ Pass | orchestrator › a checkpoint from another session is refused; api › re-answering … answers 409 |
 | 32 | Failure demos on real map data | Demo scenarios "map search fails once" and "maps down" | The wrapper fails only what it is told to; everything else passes through to the real provider; an outage never reaches it | As expected | ✅ Pass | faultInjection › fails the first search once; an outage fails every call; failure scenarios wrap the real provider |
 | 33 | Explaining a skipped option | A nearer coffee shop is closed when you'd arrive | The explanation lists it as "closed then", so the choice makes sense | As expected | ✅ Pass | constraints › says when a compared option was closed |
+| 34 | Far-away name match | "Take me to Hogwarts" matches a trail thousands of km away | Ask the user to confirm before planning; plan once confirmed | As expected | ✅ Pass | planBuilder › asks before planning to a destination hundreds of km away |
 
 ## Manual checks in the browser (real OpenAI + OpenStreetMap)
 
@@ -63,9 +64,9 @@ The **Test** column names the automated test that proves each case (file › tes
 
 | # | Case | Steps | Expected | Actual | Result |
 |---|---|---|---|---|---|
-| M1 | Location denied | Block location in the browser, reload | Notice "Location access is off"; choose a start by search or by dropping a pin; planning works | | |
-| M2 | Ambiguous, live | "Take me to the mall" | Lettered options on the map and in the panel | | |
-| M3 | Conflict, live | "Gas, pharmacy and coffee, I need to be at Avalon Mall in 15 minutes" | Conflict card with alternatives; picking one re-plans | | |
-| M4 | Simulated drive | Plan a trip with a stop → Simulate drive | Noisy reading ignored; wrong turn → reroute in the direction of travel; pauses at the stop; arrival popup | | |
-| M5 | Demo: AI timeout | Demo scenario "AI timeout" → plan | Manual planning form with the request kept | | |
-| M6 | Made-up request | "Take me to Hogwarts" | No invented place: a clarifying question or "not found" | | |
+| M1 | Location denied | Block location in the browser, reload | Notice "Location access is off"; choose a start by search or by dropping a pin; planning works | As expected: location notice shown; start chosen by search or pin (checked by hand in the browser) | ✅ Pass |
+| M2 | Ambiguous, live | "Take me to the mall" | Lettered options on the map and in the panel | Clarifying question "Which mall do you want to go to?" with Avalon Mall and The Mall as options | ✅ Pass |
+| M3 | Conflict, live | "Gas, pharmacy and coffee, I need to be at Avalon Mall in 15 minutes" | Conflict card with alternatives; picking one re-plans | Plan marked infeasible: "Earliest possible arrival with all stops is 10:50 PM — 20 min after your 10:30 PM deadline", with alternatives (keep all stops and arrive late, or skip pharmacy and coffee) | ✅ Pass |
+| M4 | Simulated drive | Plan a trip with a stop → Simulate drive | Noisy reading ignored; wrong turn → reroute in the direction of travel; pauses at the stop; arrival popup | As expected: noisy reading ignored, wrong turn rerouted forward, paused at the stop, arrival popup shown (checked by hand in the browser) | ✅ Pass |
+| M5 | Demo: AI timeout | Demo scenario "AI timeout" → plan | Manual planning form with the request kept | Fallback "The AI assistant didn't respond within 10 seconds"; request text kept ("Take me to Avalon Mall") | ✅ Pass |
+| M6 | Made-up request | "Take me to Hogwarts" | No invented place: a clarifying question or "not found" | First run: no invented place, but it matched a real trail in Alberta and planned a 94-hour drive without asking. Fixed: it now asks "The closest match is Hogwarts Wall Climber's Trail, about 4,441 km away. Is that the place you meant?" | ✅ Pass after fix |

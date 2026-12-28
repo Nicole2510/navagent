@@ -41,6 +41,16 @@ Built for the Hariat Associate AI Engineer technical assessment.
   - A maps outage says so and offers "Try again". It never makes up a route.
 - **Location denied.** Choose a start from a search box or drop a pin on the map.
 
+### Acceptance scenarios covered
+
+| Feature | Acceptance scenario (from the brief) |
+|---|---|
+| Lettered options instead of guessing | Ambiguous request ("Take me to the mall and stop for gas") |
+| Feasibility check, explanation and alternatives | Constraint conflict ("gas, pharmacy and coffee in 20 minutes") |
+| Place descriptions passed as untrusted data; no tool can send location | Untrusted place content |
+| Automatic retry; manual fallback on AI timeout; honest maps-outage message, request kept | Provider/model outage |
+| Edit stops (add a pharmacy, keep the deadline), re-checked by the solver | Mid-trip change, partly: done by tapping, not by asking the agent |
+
 ## Run it
 
 Requirements: Node 20+, PostgreSQL 16 (optional), an OpenAI API key (optional).
@@ -64,7 +74,7 @@ Open http://localhost:5173.
 npm test
 ```
 
-There are 107 automated tests (Vitest + Supertest) covering:
+There are 108 automated tests (Vitest + Supertest) covering:
 - the constraint solver, time and opening-hours math, and the off-route tracker;
 - tool validation and retries, and the orchestrator (with a scripted model, so the tests need no API key);
 - the REST API, including idempotent saves and per-user isolation;
@@ -98,13 +108,12 @@ There are 107 automated tests (Vitest + Supertest) covering:
 
 ## What I personally designed, implemented and verified
 
-<!-- NICOLE: edit this section in your own words before submitting. -->
-
 **Designed (my decisions):**
 - The scope: Capability A + B, a Google-Maps-like UI, and OpenStreetMap instead of Google so the app runs without billing.
-- The "model proposes, server decides" rule. The AI only calls tools and never produces places, times or coordinates.
+- Built the app around the "model proposes, server decides" rule: the AI only calls tools and never produces places, times or coordinates.
 - Requiring the user's confirmation before any save. The AI's `save_trip` call is blocked.
 - Off-route behaviour: ignore inaccurate GPS, require consecutive off-route readings, then a cooldown between reroutes.
+- Rerouting in the direction of travel, after I saw the first version send the car into a U-turn.
 - Privacy rules:
   - the model never sees coordinates;
   - saved trips never store the start location;
@@ -112,7 +121,8 @@ There are 107 automated tests (Vitest + Supertest) covering:
 - UX decisions:
   - clarify with lettered options instead of guessing;
   - edit stops without the AI after I saw the model misread "I'll take this option";
-  - lock the form once a trip is shown;
+  - let the user pick a specific place for a stop;
+  - pick the start on the map, and lock the form once a trip is shown;
   - the arrival popup.
 
 **Implemented myself:**
@@ -122,11 +132,13 @@ There are 107 automated tests (Vitest + Supertest) covering:
 
 **Verified:**
 - Reviewed and tested every feature before committing, one feature at a time.
-- Ran the four demo scenarios live:
+- 108 automated tests pass.
+- Tested each scenario in the running app (real OpenAI and OpenStreetMap):
   - ambiguous destination;
   - impossible deadline with alternatives;
   - map failure with retry;
-  - AI timeout falling back to manual.
+  - AI timeout falling back to manual;
+  - maps outage with "Try again".
 - Checked that no API keys are in the git history.
 
 ## AI tools used

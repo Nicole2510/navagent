@@ -76,6 +76,20 @@ describe('ambiguity guard', () => {
     const r = await buildPlan(planArgs(), session, provider, now);
     expect(r.kind).toBe('plan');
   });
+
+  it('asks before planning to a destination hundreds of km away ("Hogwarts" matched a trail in Alberta)', async () => {
+    const session = await sessionAfterSearch('take me to the Kenmount mall', 'Kenmount Centre Mall');
+    session.origin = { lat: 52.26, lng: -116.39 }; // start in Alberta, so the mall is about 5,000 km away
+    const r = await buildPlan(planArgs(), session, provider, now);
+    expect(r.kind).toBe('clarify');
+    if (r.kind === 'clarify') {
+      expect(r.question).toMatch(/km away/);
+      expect(r.options.map((o) => o.id)).toEqual(['mock:mall-kenmount']);
+    }
+    // Once the user confirms it, the trip is planned
+    session.userChoices.add('mock:mall-kenmount');
+    expect((await buildPlan(planArgs(), session, provider, now)).kind).toBe('plan');
+  });
 });
 
 describe('deadlines', () => {

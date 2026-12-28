@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4338CA"/>
+    </marker>
+    <style>
+      .title { font-size: 19px; font-weight: 700; fill: #1E1B4B; }
+      .sub { font-size: 14px; fill: #5B5F7A; }
+      .head { font-size: 22px; font-weight: 700; fill: #1E1B4B; }
+      .note { font-size: 15px; fill: #5B5F7A; font-style: italic; }
+      .label { font-size: 14px; fill: #312E81; paint-order: stroke; stroke: #ffffff; stroke-width: 6px; stroke-linejoin: round; }
+      .check { font-size: 15px; fill: #1E1B4B; }
+      .line { fill: none; stroke: #4338CA; stroke-width: 2; }
+      .box { fill: #ffffff; stroke: #C7CBEA; stroke-width: 1.5; }
+      .srv { fill: #EEF0FF; stroke: #A5ABE8; stroke-width: 1.5; }
+      .ext { fill: #ffffff; stroke: #9CA3AF; stroke-width: 1.5; }
+      .num { fill: #4338CA; }
+      .numt { font-size: 13px; font-weight: 700; fill: #ffffff; }
+      .safe { font-size: 14px; fill: #15803D; font-weight: 600; paint-order: stroke; stroke: #ffffff; stroke-width: 6px; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="900" fill="#ffffff"/>
+
+  <!-- ===== Browser ===== -->
+  <rect x="30" y="90" width="300" height="770" rx="18" fill="#F5F6FB"/>
+  <text x="54" y="128" class="head">Your browser</text>
+  <text x="54" y="150" class="sub">React + MapLibre map</text>
+
+  <rect x="50" y="175" width="260" height="90" rx="12" class="box"/>
+  <text x="70" y="210" class="title">Trip panel</text>
+  <text x="70" y="236" class="sub">type a request, see the plan</text>
+
+  <rect x="50" y="640" width="260" height="90" rx="12" class="box"/>
+  <text x="70" y="675" class="title">Simulated drive</text>
+  <text x="70" y="701" class="sub">fake GPS + off-route tracker</text>
+
+  <rect x="50" y="760" width="260" height="80" rx="12" class="box"/>
+  <text x="70" y="793" class="title">Your trips</text>
+  <text x="70" y="817" class="sub">save, view, delete</text>
+
+  <!-- ===== Server (trust boundary) ===== -->
+  <rect x="450" y="90" width="690" height="770" rx="22" fill="#FBFBFF" stroke="#4F46E5" stroke-width="2" stroke-dasharray="9 7"/>
+  <text x="476" y="128" class="head">My server  (Node.js + Express)</text>
+  <text x="476" y="152" class="note">Trust boundary: nothing from the AI or the map is used until it is checked</text>
+
+  <rect x="480" y="175" width="280" height="90" rx="12" class="srv"/>
+  <text x="500" y="210" class="title">AI agent loop</text>
+  <text x="500" y="236" class="sub">up to 8 steps, 25 s in total</text>
+
+  <rect x="820" y="310" width="290" height="170" rx="12" class="srv"/>
+  <text x="840" y="345" class="title">Safety checks</text>
+  <text x="840" y="375" class="check">✓  only allowed tools</text>
+  <text x="840" y="401" class="check">✓  only places a tool found</text>
+  <text x="840" y="427" class="check">✓  unclear? ask the user</text>
+  <text x="840" y="453" class="check">✓  the AI can never save</text>
+
+  <rect x="480" y="520" width="280" height="90" rx="12" class="srv"/>
+  <text x="500" y="555" class="title">Route solver</text>
+  <text x="500" y="581" class="sub">every stop order, every place</text>
+
+  <rect x="480" y="640" width="280" height="90" rx="12" class="srv"/>
+  <text x="500" y="675" class="title">Reroute</text>
+  <text x="500" y="701" class="sub">from here, the way you face</text>
+
+  <rect x="480" y="760" width="280" height="80" rx="12" class="srv"/>
+  <text x="500" y="793" class="title">Trip storage</text>
+  <text x="500" y="817" class="sub">saved once, even on a double-click</text>
+
+  <!-- ===== Outside services ===== -->
+  <text x="1220" y="128" class="head">Outside services</text>
+
+  <rect x="1210" y="175" width="350" height="90" rx="12" class="ext"/>
+  <text x="1230" y="210" class="title">OpenAI</text>
+  <text x="1230" y="236" class="sub">gpt-4.1-mini: understands the request</text>
+
+  <rect x="1210" y="330" width="350" height="130" rx="12" class="ext"/>
+  <text x="1230" y="366" class="title">OpenStreetMap</text>
+  <text x="1230" y="392" class="sub">Nominatim: places and addresses</text>
+  <text x="1230" y="416" class="sub">OSRM: roads and drive times</text>
+
+  <rect x="1210" y="760" width="350" height="80" rx="12" class="ext"/>
+  <text x="1230" y="793" class="title">PostgreSQL</text>
+  <text x="1230" y="817" class="sub">saved trips, never your start point</text>
+
+  <!-- ===== Planning path (numbered) ===== -->
+  <!-- 1: request -->
+  <path d="M310,200 H478" class="line" marker-end="url(#arrow)"/>
+  <circle cx="352" cy="200" r="11" class="num"/><text x="352" y="205" text-anchor="middle" class="numt">1</text>
+  <text x="370" y="188" class="label">request</text>
+
+  <!-- 2: agent <-> OpenAI -->
+  <path d="M762,220 H1208" class="line" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <circle cx="800" cy="220" r="11" class="num"/><text x="800" y="225" text-anchor="middle" class="numt">2</text>
+  <text x="985" y="206" text-anchor="middle" class="label">words and place IDs only</text>
+  <text x="985" y="246" text-anchor="middle" class="safe">never your location</text>
+
+  <!-- 3: tool call through the checks to the map -->
+  <path d="M700,265 V395 H818" class="line" marker-end="url(#arrow)"/>
+  <circle cx="700" cy="330" r="11" class="num"/><text x="700" y="335" text-anchor="middle" class="numt">3</text>
+  <text x="718" y="384" class="label">tool call</text>
+  <path d="M1110,395 H1208" class="line" marker-end="url(#arrow)"/>
+  <text x="1159" y="383" text-anchor="middle" class="label">if it passes</text>
+
+  <!-- 4: AI's plan to the solver -->
+  <path d="M560,265 V518" class="line" marker-end="url(#arrow)"/>
+  <circle cx="560" cy="330" r="11" class="num"/><text x="560" y="335" text-anchor="middle" class="numt">4</text>
+  <text x="578" y="400" class="label">the AI's plan:</text>
+  <text x="578" y="420" class="label">places + deadline</text>
+
+  <!-- solver asks the map for drive times -->
+  <path d="M760,565 H1330 V462" class="line" marker-end="url(#arrow)"/>
+  <text x="1000" y="553" text-anchor="middle" class="label">drive times</text>
+
+  <!-- 5: result back to the browser -->
+  <path d="M480,590 H390 V245 H312" class="line" marker-end="url(#arrow)"/>
+  <circle cx="390" cy="440" r="11" class="num"/><text x="390" y="445" text-anchor="middle" class="numt">5</text>
+  <text x="390" y="475" text-anchor="middle" class="label">route, ETA</text>
+  <text x="390" y="495" text-anchor="middle" class="label">and why</text>
+
+  <!-- ===== Driving ===== -->
+  <path d="M310,685 H478" class="line" marker-end="url(#arrow)"/>
+  <text x="395" y="673" text-anchor="middle" class="label">off route</text>
+  <path d="M760,685 H1440 V462" class="line" marker-end="url(#arrow)"/>
+  <text x="1000" y="673" text-anchor="middle" class="label">new route</text>
+
+  <!-- ===== Saving ===== -->
+  <path d="M310,800 H478" class="line" marker-end="url(#arrow)"/>
+  <text x="395" y="788" text-anchor="middle" class="label">tap Save</text>
+  <path d="M760,800 H1208" class="line" marker-end="url(#arrow)"/>
+</svg>

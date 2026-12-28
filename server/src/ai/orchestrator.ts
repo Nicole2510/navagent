@@ -243,7 +243,7 @@ async function runLoop(session: PlanSession, deps: PlannerDeps, preservedText: s
         } else if (r.kind === 'clarify') {
           // The ambiguity guard overrode the model's guess
           session.pendingToolCallId = call.id;
-          trace.push({ step, kind: 'guard', name: 'ambiguity_guard', ok: true, detail: 'destination was a guess; asking the user', latencyMs: Date.now() - t1 });
+          trace.push({ step, kind: 'guard', name: 'ambiguity_guard', ok: true, detail: r.options.length > 1 ? 'destination was a guess; asking the user' : 'destination is very far away; asking the user to confirm', latencyMs: Date.now() - t1 });
           outcome = { ...base(), state: 'clarify', question: r.question, options: r.options.map((p) => card(p, session.origin)) };
         } else {
           trace.push({ step, kind: 'tool', name: 'propose_plan', ok: true, detail: r.plan.status, latencyMs: Date.now() - t1 });

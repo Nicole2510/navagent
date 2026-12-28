@@ -11,6 +11,10 @@ The language model is good at understanding what someone wants: "gas if there's 
 
 ## Diagram
 
+![How NavAgent works: numbers follow one trip request](architecture.png)
+
+*(Source: [architecture.svg](architecture.svg). The diagram below is the same flow in text form.)*
+
 ```mermaid
 flowchart LR
   subgraph Browser["Browser (React + MapLibre)"]

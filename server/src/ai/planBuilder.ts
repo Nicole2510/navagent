@@ -1,6 +1,7 @@
 // Turns the model's propose_plan call into a checked, timed route. This is where the server stops trusting the AI:
 // every place must be verified, ambiguity is caught, and all times come from deterministic code.
 import { randomUUID } from 'node:crypto';
+import { haversineMeters } from '../../../shared/geo.js';
 import type { Category, MapsProvider, Place, RouteResult } from '../maps/types.js';
 import { matrixPoints, solve, type Alternative, type Itinerary, type PlanProblem, type SolveResult } from '../planning/constraints.js';
 import { formatTime } from '../planning/openingHours.js';
@@ -78,6 +79,23 @@ export function needsClarification(destinationId: string, session: PlanSession):
   return search.ids.map((id) => session.knownPlaces.get(id)).filter((p): p is Place => Boolean(p));
 }
 
+// A destination this far away is probably a name match, not what the user meant
+export const FAR_AWAY_KM = 200;
+
+// Asks before planning a trip to a destination far from the start that the user never picked
+export function farAwayDestination(destinationId: string, session: PlanSession): { kind: 'clarify'; question: string; options: Place[] } | null {
+  if (session.userChoices.has(destinationId)) return null;
+  const destination = session.knownPlaces.get(destinationId);
+  if (!destination) return null;
+  const km = haversineMeters(session.origin, destination.location) / 1000;
+  if (km <= FAR_AWAY_KM) return null;
+  return {
+    kind: 'clarify',
+    question: `The closest match is ${destination.name}, about ${Math.round(km).toLocaleString('en-CA')} km away. Is that the place you meant? If not, start a new trip with a more specific name.`,
+    options: [destination],
+  };
+}
+
 /**
  * Converts the model's deadline into an exact moment, or null when there is none.
  * @param deadline - The deadline object from propose_plan.
@@ -143,6 +161,8 @@ export async function buildPlan(args: ProposePlanArgs, session: PlanSession, pro
   if (options) {
     return { kind: 'clarify', question: 'Several places match your destination. Which one did you mean?', options };
   }
+  const far = farAwayDestination(args.destination_place_id, session);
+  if (far) return far;
 
   // 3. Deadline
   const deadline = resolveDeadline(args.deadline, now, session.timeZone);
